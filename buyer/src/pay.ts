@@ -6,6 +6,7 @@ import type { AccountSigner } from "@concordium/web-sdk";
 import { AccountAddress } from "@concordium/web-sdk";
 import { ExactConcordiumScheme } from "@x402/concordium/exact/client";
 import { wrapFetchWithPayment, x402Client } from "@x402/fetch";
+import { nonceViaWalletProxy, viaWalletProxy } from "./wallet.js";
 
 export interface Rules {
   network: string;
@@ -34,8 +35,10 @@ export function refuse(offer: Offer, rules: Rules): string | null {
 }
 
 export function payingFetch(account: { address: string; signer: AccountSigner }, rules: Rules, onOffer?: (offer: Offer) => void) {
+  const scheme = new ExactConcordiumScheme({ accountAddress: AccountAddress.fromBase58(account.address), signer: account.signer });
+  if (viaWalletProxy()) nonceViaWalletProxy(scheme);
   const client = new x402Client()
-    .register("ccd:*", new ExactConcordiumScheme({ accountAddress: AccountAddress.fromBase58(account.address), signer: account.signer }))
+    .register("ccd:*", scheme)
     .setSpendControls({ allowedAssets: [{ network: rules.network as `${string}:${string}`, asset: rules.asset, maxAmountPerPayment: rules.maxAmount.toString() }] })
     .onBeforePaymentCreation(async ({ selectedRequirements }) => {
       onOffer?.(selectedRequirements);

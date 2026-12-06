@@ -131,6 +131,8 @@ cd buyer && npm ci
 export BUYER_ADDRESS=<buyer address> BUYER_PRIVATE_KEY=<buyer key>
 ```
 
+If gRPC to the node on port 20000 is blocked (for example in a cloud session behind an HTTPS-only proxy), also `export CCD_SUBMIT=wallet-proxy`. The buyer then reads its nonce and balances through the testnet wallet-proxy over HTTPS. Signing still happens locally, and the seller's facilitator still submits the payment.
+
 ```bash
 npm run demo
 ```

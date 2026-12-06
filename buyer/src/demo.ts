@@ -11,14 +11,15 @@
  *
  * Env: BUYER_ADDRESS + BUYER_PRIVATE_KEY (or BUYER_WALLET_FILE); optional AGENT_TOKEN_ADDRESS
  * (else the registry is searched for AGENT_QUERY, default "verifiedanswers"); MAX_PRICE_MICROCCD;
- * ENGINE_URL / FACILITATOR_URL (else derived from the gateway's host name); WARMUP_SECONDS (default 90, 0 = off).
+ * ENGINE_URL / FACILITATOR_URL (else derived from the gateway's host name); WARMUP_SECONDS (default 90, 0 = off);
+ * CCD_SUBMIT=wallet-proxy to read the nonce and balances over HTTPS instead of gRPC on port 20000.
  */
 import { createHash } from "node:crypto";
 import { decodePaymentResponseHeader } from "@x402/fetch";
 import { getExplorerTxUrl } from "@x402/concordium";
 import { payingFetch, type Offer } from "./pay.js";
 import { type AgentRecord, lookupAgent, mcp, searchAgents, TESTNET_CAIP2, verifyAgent, type TrustReport } from "./registry.js";
-import { balance, buyerAccount, ccd, grpcClient } from "./wallet.js";
+import { balanceReader, buyerAccount, ccd } from "./wallet.js";
 import { servicesToWake, wakeServices, warmupTimeoutMs } from "./warmup.js";
 
 const DEMO_QUESTIONS = [
@@ -105,7 +106,7 @@ async function trustSeller(given: boolean, candidates: Array<{ tokenAddress: str
 
 async function main() {
   const account = buyerAccount();
-  const grpc = grpcClient(network);
+  const balance = balanceReader(network);
 
   step(1, "Discover the seller in the Concordium Agent Registry (CIS-8004, via the hosted MCP)");
   const { given, candidates } = await discover();
@@ -139,13 +140,13 @@ async function main() {
   await wake(report.endpoint!); // the paid endpoint's services, in case they differ from the card's host
 
   step(4, `Ask, paying only for verified answers (buyer ${account.address})`);
-  const start = await balance(grpc, account.address);
+  const start = await balance(account.address);
   console.log(`   balance: ${ccd(start)}`);
 
   let paid = 0n;
   for (const question of questions) {
     console.log(`\n   ${bold("Q:")} ${question}`);
-    const before = await balance(grpc, account.address);
+    const before = await balance(account.address);
     const res = await pay(report.endpoint!, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ question }) });
     const body = (await res.json().catch(() => ({}))) as any;
     if (!res.ok) {
@@ -153,7 +154,7 @@ async function main() {
       continue;
     }
     const receipt = res.headers.get("payment-response") ? decodePaymentResponseHeader(res.headers.get("payment-response")!) : null;
-    const after = await balance(grpc, account.address);
+    const after = await balance(account.address);
 
     if (body.answer && body.status === "answered") console.log(`   ${bold("A:")} ${body.answer}`);
     else console.log(`   ${bold("A:")} ${body.status === "unverified" ? "(withheld)" : body.answer ?? "(none)"} ${dim(body.reason ?? "")}`);
@@ -175,7 +176,7 @@ async function main() {
   }
 
   step(5, "Summary");
-  const end = await balance(grpc, account.address);
+  const end = await balance(account.address);
   console.log(`   asked ${questions.length}, paid for verified answers: ${ccd(paid)}; balance ${ccd(start)} → ${ccd(end)}`);
   console.log(dim("   Fees were sponsored by the seller's facilitator: the buyer spends only the price of verified answers."));
 }
