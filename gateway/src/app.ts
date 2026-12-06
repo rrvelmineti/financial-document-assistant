@@ -206,7 +206,7 @@ export function createApp({ config, facilitator, audit, engineFetch = fetch, age
         method: "POST",
         headers: { "content-type": "application/json", ...(config.internalApiKey ? { "x-internal-key": config.internalApiKey } : {}) },
         body: JSON.stringify({ question, document_ids: documentIds }),
-        signal: AbortSignal.timeout(60_000),
+        signal: AbortSignal.timeout(config.engineTimeoutMs), // a sleeping free-plan engine takes ~50 s to wake
       });
       if (!r.ok) throw new Error(`engine answered HTTP ${r.status}`);
       result = (await r.json()) as EngineResult;

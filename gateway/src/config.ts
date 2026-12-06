@@ -20,6 +20,10 @@ export interface Config {
   priceAmount: string;
   priceAsset: string;
   maxTimeoutSeconds: number;
+  /** How long to wait for the engine's answer. Long enough for a Render free instance to wake (~50 s). */
+  engineTimeoutMs: number;
+  /** Per-request timeout for the facilitator (verify, settle, supported); also covers a cold start. */
+  facilitatorTimeoutMs: number;
   databaseUrl: string;
   agentCardPath: string;
   /** CIS-2 token address of the registered agent (optional until registration). */
@@ -31,6 +35,13 @@ function required(env: NodeJS.ProcessEnv, name: string): string {
   const value = env[name]?.trim();
   if (!value) throw new Error(`${name} must be set.`);
   return value;
+}
+
+function positiveMs(env: NodeJS.ProcessEnv, name: string, fallback: number): number {
+  const raw = env[name]?.trim();
+  if (!raw) return fallback;
+  if (!/^[1-9]\d*$/.test(raw)) throw new Error(`${name} must be a positive integer number of milliseconds.`);
+  return Number(raw);
 }
 
 export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
@@ -48,6 +59,8 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
     priceAmount: price,
     priceAsset: env.PRICE_ASSET?.trim() || "CCD",
     maxTimeoutSeconds: Number(env.MAX_TIMEOUT_SECONDS || 120),
+    engineTimeoutMs: positiveMs(env, "ENGINE_TIMEOUT_MS", 90_000),
+    facilitatorTimeoutMs: positiveMs(env, "FACILITATOR_TIMEOUT_MS", 90_000),
     databaseUrl: env.DATABASE_URL?.trim() || "",
     agentCardPath: resolve(env.AGENT_CARD_PATH?.trim() || "agent-card.json"), // relative to gateway/
     agentTokenAddress: env.AGENT_TOKEN_ADDRESS?.trim() || "",

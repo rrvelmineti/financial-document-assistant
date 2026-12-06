@@ -1,22 +1,25 @@
 /**
  * The buyer agent, narrated for the demo:
  *   1. discover the seller in the Concordium Agent Registry (hosted MCP),
- *   2. check the Verified by Concordium badge and the on-chain card hash,
- *   3. ask questions, paying over x402 only for verified answers,
- *   4. prove it: on-chain balance before/after, the settlement transaction, and the audit record.
+ *   2. wake the seller's gateway, engine and facilitator (free Render services sleep) before anything is signed,
+ *   3. check the Verified by Concordium badge and the on-chain card hash,
+ *   4. ask questions, paying over x402 only for verified answers,
+ *   5. prove it: on-chain balance before/after, the settlement transaction, and the audit record.
  *
  *   npm run demo                         three questions: two answerable, one not in the documents
  *   npm run ask -- "your question"       one question
  *
  * Env: BUYER_ADDRESS + BUYER_PRIVATE_KEY (or BUYER_WALLET_FILE); optional AGENT_TOKEN_ADDRESS
- * (else the registry is searched for AGENT_QUERY, default "verifiedanswers"); MAX_PRICE_MICROCCD.
+ * (else the registry is searched for AGENT_QUERY, default "verifiedanswers"); MAX_PRICE_MICROCCD;
+ * ENGINE_URL / FACILITATOR_URL (else derived from the gateway's host name); WARMUP_SECONDS (default 90, 0 = off).
  */
 import { createHash } from "node:crypto";
 import { decodePaymentResponseHeader } from "@x402/fetch";
 import { getExplorerTxUrl } from "@x402/concordium";
 import { payingFetch, type Offer } from "./pay.js";
-import { mcp, searchAgents, TESTNET_CAIP2, verifyAgent, type TrustReport } from "./registry.js";
+import { type AgentRecord, lookupAgent, mcp, searchAgents, TESTNET_CAIP2, verifyAgent, type TrustReport } from "./registry.js";
 import { balance, buyerAccount, ccd, grpcClient } from "./wallet.js";
+import { servicesToWake, wakeServices, warmupTimeoutMs } from "./warmup.js";
 
 const DEMO_QUESTIONS = [
   "What was the Deposit Insurance Fund's net income for 2024?",
@@ -36,24 +39,68 @@ const argv = process.argv.slice(2);
 const askIndex = argv.indexOf("--ask");
 const questions = askIndex >= 0 ? [argv.slice(askIndex + 1).join(" ")].filter(Boolean) : DEMO_QUESTIONS;
 
-async function findSeller(): Promise<{ tokenAddress: string; report: TrustReport }> {
+/** Candidate sellers from the registry alone: nothing is fetched from the seller yet. */
+async function discover(): Promise<{ given: boolean; candidates: Array<{ tokenAddress: string; agent: AgentRecord }> }> {
   const given = process.env.AGENT_TOKEN_ADDRESS?.trim();
-  const candidates: string[] = [];
-  if (given) candidates.push(given);
+  const tokens: string[] = [];
+  if (given) tokens.push(given);
   else {
     const query = process.env.AGENT_QUERY || "verifiedanswers";
     const agents = await searchAgents(query);
     console.log(`   search_agents("${query}") on testnet: ${agents.length} active match(es)`);
     for (const a of agents) {
-      candidates.push(a.token_address ?? (await mcp<{ token_address: string }>("token_address", { contract_index: 12802, token_id: String(a.token_id) })).token_address);
+      tokens.push(a.token_address ?? (await mcp<{ token_address: string }>("token_address", { contract_index: 12802, token_id: String(a.token_id) })).token_address);
     }
   }
-  for (const tokenAddress of candidates) {
-    const { agent, report } = await verifyAgent(tokenAddress);
+  const candidates = [];
+  for (const tokenAddress of tokens) {
+    const agent = await lookupAgent(tokenAddress);
     console.log(`   candidate token ${agent.token_id} (${tokenAddress}) at ${agent.agent_uri}`);
-    if (report.ok || given) return { tokenAddress, report };
+    candidates.push({ tokenAddress, agent });
   }
-  throw new Error("No trustworthy VerifiedAnswers agent found in the registry.");
+  if (!candidates.length) throw new Error("No VerifiedAnswers agent found in the registry.");
+  return { given: Boolean(given), candidates };
+}
+
+const warmupMs = warmupTimeoutMs();
+const awake = new Set<string>();
+
+/**
+ * Call /health on the gateway, engine and facilitator behind `url` and wait until all three answer
+ * (up to WARMUP_SECONDS). Free Render services sleep after 15 minutes and take ~50 s to wake, longer than
+ * is safe inside an x402 payment's validity window, so this runs before the 402 is requested or anything signed.
+ */
+async function wake(url: string) {
+  if (warmupMs === 0) return;
+  const { services, missing } = servicesToWake(url);
+  const todo = services.filter((s) => !awake.has(s.url));
+  if (!todo.length) return;
+  if (missing.length) console.log(dim(`   cannot derive ${missing.join(" and ")} from ${url}; set them to wake those services too`));
+  console.log(dim(`   GET /health on ${todo.map((s) => s.name).join(", ")}; waiting up to ${warmupMs / 1000} s (free services sleep after 15 min)`));
+  await wakeServices(todo, {
+    timeoutMs: warmupMs,
+    onReady: (s, ms) => console.log(`   ${green("✓")} ${s.name} awake ${dim(`after ${(ms / 1000).toFixed(1)} s: ${s.url}`)}`),
+  });
+  for (const s of todo) awake.add(s.url);
+}
+
+/** The first candidate that passes every trust check (or the one named in AGENT_TOKEN_ADDRESS). */
+async function trustSeller(given: boolean, candidates: Array<{ tokenAddress: string; agent: AgentRecord }>): Promise<{ tokenAddress: string; report: TrustReport }> {
+  let wakeError: unknown = null;
+  for (const { tokenAddress, agent } of candidates) {
+    try {
+      if (agent.agent_uri) await wake(agent.agent_uri); // a no-op for services already awake
+    } catch (error) {
+      if (given) throw error;
+      wakeError = error;
+      console.log(dim(`   token ${agent.token_id}: services did not wake; trying the next candidate`));
+      continue;
+    }
+    const { report } = await verifyAgent(tokenAddress, fetch, agent);
+    if (report.ok || given) return { tokenAddress, report };
+    console.log(dim(`   token ${agent.token_id} failed the trust checks; trying the next candidate`));
+  }
+  throw wakeError ?? new Error("No trustworthy VerifiedAnswers agent found in the registry.");
 }
 
 async function main() {
@@ -61,9 +108,23 @@ async function main() {
   const grpc = grpcClient(network);
 
   step(1, "Discover the seller in the Concordium Agent Registry (CIS-8004, via the hosted MCP)");
-  const { tokenAddress, report } = await findSeller();
+  const { given, candidates } = await discover();
 
-  step(2, `Check the "Verified by Concordium" badge before paying anyone`);
+  step(2, "Wake the seller's gateway, engine and facilitator before anything is signed");
+  const first = candidates[0].agent.agent_uri;
+  if (warmupMs === 0) console.log(dim("   skipped (WARMUP_SECONDS=0)"));
+  else if (!first) console.log(dim("   no agent_uri on chain; nothing to wake"));
+  else {
+    try {
+      await wake(first);
+    } catch (error) {
+      if (given || candidates.length === 1) throw error;
+      console.log(dim(`   ${error instanceof Error ? error.message : error}\n   trying the other candidates in step 3`));
+    }
+  }
+
+  step(3, `Check the "Verified by Concordium" badge before paying anyone`);
+  const { tokenAddress, report } = await trustSeller(given, candidates);
   for (const c of report.checks) console.log(`   ${c.ok ? green("✓") : red("✗")} ${c.name} ${dim(c.detail)}`);
   if (!report.ok) {
     console.log(red("\n   Not trusted: refusing to pay this agent."));
@@ -75,7 +136,9 @@ async function main() {
     console.log(dim(`   x402 offer: ${offer.amount} ${offer.asset} to ${offer.payTo} on ${offer.network}; signing a sponsored transfer (not submitted by us)`));
   });
 
-  step(3, `Ask, paying only for verified answers (buyer ${account.address})`);
+  await wake(report.endpoint!); // the paid endpoint's services, in case they differ from the card's host
+
+  step(4, `Ask, paying only for verified answers (buyer ${account.address})`);
   const start = await balance(grpc, account.address);
   console.log(`   balance: ${ccd(start)}`);
 
@@ -111,7 +174,7 @@ async function main() {
     }
   }
 
-  step(4, "Summary");
+  step(5, "Summary");
   const end = await balance(grpc, account.address);
   console.log(`   asked ${questions.length}, paid for verified answers: ${ccd(paid)}; balance ${ccd(start)} → ${ccd(end)}`);
   console.log(dim("   Fees were sponsored by the seller's facilitator: the buyer spends only the price of verified answers."));

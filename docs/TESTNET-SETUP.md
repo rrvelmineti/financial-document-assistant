@@ -30,7 +30,7 @@ Write down the three addresses. Keep the three keys in a password manager.
 
 ## 2. Deploy on Render (you)
 
-1. In Render, choose **New**, then **Blueprint**. Select this repository and the `concordium-hackathon` branch. Render reads `render.yaml`, which defines the database, engine, facilitator and gateway.
+1. In Render, choose **New**, then **Blueprint**. Select this repository and the `concordium-hackathon` branch. Render reads `render.yaml`, which defines the database, engine, facilitator and gateway, all on the **Free** plan for now (see [Switching plans](#switching-plans) for the recording and judging window).
 2. Fill in the values Render asks for:
 
    | Service | Variable | Value |
@@ -144,6 +144,14 @@ The demo:
 - pays only the registry's `agentWallet`
 - prints the buyer's on-chain balance before and after each question
 
+Before the buyer requests the 402 or signs anything, it calls `/health` on the gateway, engine and facilitator and waits until all three answer, for up to 90 seconds. Free Render services sleep after 15 minutes and take about 50 seconds to wake, so the first run after a quiet spell pauses at step 2. The engine and facilitator URLs are derived from the gateway's (`verifiedanswers-gateway` becomes `verifiedanswers-engine` and `verifiedanswers-facilitator`). If Render gave your services other names, set them:
+
+```bash
+export ENGINE_URL=https://<engine> FACILITATOR_URL=https://<facilitator>
+```
+
+`WARMUP_SECONDS` changes the wait (`0` turns it off).
+
 Expect a verified answer to cost exactly 0.05 CCD (fees are sponsored) and a not-found or withheld answer to cost nothing.
 
 ## 5. Check the audit log
@@ -153,6 +161,26 @@ cd gateway && GATEWAY_URL=https://<gateway> npm run audit:verify
 ```
 
 This replays every record, recomputes the hash chain and compares it with `/audit/head`.
+
+## Switching plans
+
+The three web services run on **Free** while we build. Move them to **Starter** for the recording and the judging, so nothing sleeps while someone is watching, then back to **Free** when judging ends. The database stays on Free throughout. Changing the plan keeps each service's URL, so the agent card, its pinned hash and the badge are unaffected.
+
+**Wednesday 9 December, before recording and submission: Free to Starter**
+
+1. In `render.yaml`, change `plan: free` to `plan: starter` for `verifiedanswers-engine`, `verifiedanswers-facilitator` and `verifiedanswers-gateway`. Leave `verifiedanswers-db` on `free`.
+2. Commit and push to `concordium-hackathon`:
+
+   ```bash
+   git commit -am "Render: Starter for recording and judging" && git push
+   ```
+
+3. In Render, open the Blueprint and check that it synced (if auto-sync is off, click **Manual Sync**). Each service restarts on its new instance type. You can also change a service in **Settings**, then **Instance Type**, but then also update `render.yaml`, or the next Blueprint sync puts the old plan back.
+4. Check that each service's **Instance Type** shows Starter and that `curl https://<gateway>/health` answers. Run `npm run demo` once: step 2 should report all three services awake within a second or two.
+
+**After judging closes on Friday 11 December: Starter to Free**
+
+Repeat the steps with `plan: starter` back to `plan: free` for the same three services, commit (`"Render: back to Free after judging"`), push and check the sync. The services then sleep again after 15 minutes, and the buyer's warm-up covers the wake-up.
 
 ## Troubleshooting
 
@@ -164,3 +192,4 @@ This replays every record, recomputes the hash chain and compares it with `/audi
 | Buyer says `payTo … is not the agentWallet` | The gateway's `SELLER_ADDRESS` is not the registered agent's wallet. Use the same seller account for both. |
 | Badge check `hash_matches_on_chain: false` | The card changed after pinning. Run `npm run pin` again once the deploy finishes. |
 | gRPC `UNAVAILABLE` from the scripts or buyer | Your network blocks port 20000. Try another network. |
+| Buyer stops at step 2: `Not every service answered /health within 90 s` | A free service is still waking or failed to start. Check its logs in Render and run the demo again, or raise `WARMUP_SECONDS`. If the URL it polled is wrong, set `ENGINE_URL` and `FACILITATOR_URL`. |
