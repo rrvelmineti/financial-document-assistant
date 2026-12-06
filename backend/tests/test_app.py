@@ -233,6 +233,11 @@ class InternalKeyTests(AppTestCase):
                                           headers={"X-Internal-Key": "wrong"}).status_code, 401)
         self.assertEqual(self.client.get("/api/documents", headers={"X-Internal-Key": "s3cret"}).status_code, 200)
 
+    def test_hosted_postgres_urls_use_psycopg(self):
+        for url in ("postgres://u:p@h/db", "postgresql://u:p@h/db"):
+            self.assertEqual(load_settings({"DATABASE_URL": url}).database_url, "postgresql+psycopg://u:p@h/db")
+        self.assertEqual(load_settings({"DATABASE_URL": "postgresql+psycopg://h/db"}).database_url, "postgresql+psycopg://h/db")
+
     def test_key_is_read_from_the_environment(self):
         self.assertEqual(load_settings({"INTERNAL_API_KEY": " k "}).internal_api_key, "k")
         self.assertEqual(load_settings({}).internal_api_key, "")

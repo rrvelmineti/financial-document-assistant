@@ -25,6 +25,15 @@ class Settings:
         return bool(self.gemini_api_key and self.gemini_model)
 
 
+def database_url(url):
+    """Hosts such as Render hand out postgres:// or postgresql:// URLs; use the installed psycopg 3 driver."""
+    url = (url or "").strip()
+    for prefix in ("postgres://", "postgresql://"):
+        if url.startswith(prefix):
+            return "postgresql+psycopg://" + url[len(prefix):]
+    return url
+
+
 def load_settings(env=None):
     env = os.environ if env is None else env
     data_dir = Path(env.get("DATA_DIR") or ROOT / "data")
@@ -33,7 +42,7 @@ def load_settings(env=None):
     if embedder not in {"gemini", "hashing"}:
         raise ValueError("EMBEDDER must be 'gemini' or 'hashing'.")
     return Settings(
-        database_url=env.get("DATABASE_URL") or f"sqlite:///{(data_dir / 'app.db').as_posix()}",
+        database_url=database_url(env.get("DATABASE_URL")) or f"sqlite:///{(data_dir / 'app.db').as_posix()}",
         data_dir=data_dir,
         gemini_api_key=key,
         gemini_model=env.get("GEMINI_MODEL", "").strip().removeprefix("models/"),

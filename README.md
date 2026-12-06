@@ -1,5 +1,12 @@
 # Financial Document Assistant
 
+> **VerifiedAnswers (Concordium Trusted Agents Hackathon).** On this branch the assistant is also a
+> paid agent: AI agents pay over x402 on Concordium testnet **only for answers that pass the
+> verifier**, and every answer writes a hash-chained audit record. The seller is registered in the
+> Concordium Agent Registry (CIS-8004) with a Verified by Concordium badge.
+> [Submission write-up](docs/HACKATHON.md) · [testnet setup](docs/TESTNET-SETUP.md) ·
+> `gateway/` (x402 seller) · `facilitator/` (sponsoring facilitator) · `buyer/` (buyer agent)
+
 Ask questions about financial reports and see the exact line behind every answer. The assistant
 answers only from passages it finds in your documents, must quote its evidence word for word, and
 **every quote and every figure is checked against the page before you see it**. When the documents

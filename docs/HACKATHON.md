@@ -1,0 +1,125 @@
+# VerifiedAnswers: pay-on-verify financial answers for AI agents on Concordium
+
+*Concordium Trusted Agents Hackathon submission. Testnet only.*
+
+**AI agents pay over x402 on Concordium only for financial answers that pass a quote-and-figure verifier.** Withheld and not-found answers cost nothing. Every answer writes a tamper-evident audit record in the style of EU AI Act Article 12. The seller is registered in the Concordium Agent Registry (CIS-8004) with a Verified by Concordium badge. A buyer agent finds it there, checks the badge and pays.
+
+## The problem
+
+An agent that buys answers from another agent cannot tell a correct figure from a made-up one. Paying per call rewards confident output, not correct output. For financial figures, a wrong number costs more than no number.
+
+## What we built
+
+**A seller agent that is only paid when it can prove its answer.** For each question:
+
+1. The engine retrieves passages from public US federal financial reports and asks Gemini for an answer with exact quotes.
+2. A deterministic verifier checks two things:
+   - every quote appears word for word in the page it cites
+   - every figure in the answer appears in the cited text
+3. The outcome decides the price:
+   - **Verified:** the buyer pays 0.05 CCD.
+   - **Withheld (`unverified`) or `not_found`:** the buyer pays nothing.
+
+The verifier is the existing engine (`backend/app/answer.py`). On the evaluation set in `evaluation/` it gave no invented answers to unanswerable questions.
+
+**Pay on verify, built on standard x402.**
+- The buyer signs a Concordium V1 **sponsored** transfer (`@x402/concordium`, `exact` scheme) and sends it with the request.
+- Our facilitator **verifies** it before the engine runs: signature, amount, recipient, nonce and balance.
+- After the answer is produced, the gateway either:
+  - **settles** it: the facilitator co-signs as sponsor, submits, and waits for finalization; or
+  - **skips** settlement through the x402 `onBeforeSettle` hook. The signed transaction is never submitted and expires unused.
+
+  The buyer gets the answer either way, and a `PAYMENT-RESPONSE` receipt that has a transaction hash only when it was charged.
+- The rule is one function, `gateway/src/billing.ts`: billable means `status == "answered"` and no citation was rejected.
+
+**Trust through the registry, not the seller's word.** The buyer (`buyer/`):
+1. Finds the seller with the hosted Concordium MCP (`search_agents`).
+2. Fetches the Agent Card from the on-chain `agent_uri`.
+3. Requires all of the following:
+   - its SHA-256 equals the on-chain `metadata_hash`
+   - the card carries the Verified by Concordium badge for this token and this registry contract
+   - Concordium's checker returns `badge_valid`
+   - the agent is `Active`
+4. **Refuses to sign any payment whose `payTo` is not the on-chain `agentWallet`.**
+
+Every Concordium account comes from an identity verified by an identity provider. So the money goes to an identified party, without the buyer learning who that party is.
+
+**An audit log you can check.**
+- Every request to the paid route appends one record to a Postgres table that is append-only (a trigger rejects UPDATE and DELETE) and hash-chained (`record_hash = sha256(prev_hash + canonical_json(record))`).
+- The response carries the `audit_id`. The buyer re-hashes its record and confirms that the record's transaction matches its receipt.
+- `npm run audit:verify` replays the whole chain.
+
+## Concordium integration
+
+| Concordium piece | How we use it |
+|---|---|
+| Agent Registry, CIS-8004 `<12802,0>` | Seller minted with `register`. Card hash pinned with `setAgentURI`. `agentWallet` is the x402 `payTo`. Buyer discovers and resolves through the registry. |
+| Agent Card (ERC-8004 + A2A v1) | Built with the MCP `build_agent_card` and `build_agent_badge`. Served byte for byte from `/.well-known/agent-card.json`. Adds x402 and pay-on-verify extensions. |
+| Verified by Concordium badge | The card carries it. The buyer checks it locally (token, registry, wallet, hash) and through the hosted `check_badge`. |
+| Hosted Agent Registry MCP | All registry transactions are built with `build_*` tools and signed headlessly with `@concordium/web-sdk`. The buyer uses `search_agents`, `agent_by_token_address` and `check_badge`. |
+| x402, Concordium `exact` scheme | `@x402/express` paywall on the gateway. `@x402/fetch` plus the Concordium client scheme on the buyer. Our own facilitator built on `@x402/concordium/exact/facilitator`. |
+| Sponsored transactions (Protocol 10) | Every payment is a V1 sponsored transaction. The buyer needs no CCD for fees; the facilitator account sponsors them. The facilitator sponsors only payments to our seller, in CCD, under a cap, and only for callers with its token. |
+| Identity layer | Seller, buyer and sponsor are all identity-backed accounts. The audit record names the paying account for each answer. |
+
+## EU AI Act Article 12 mapping
+
+Article 12 requires automatic logging for high-risk AI systems. This system is probably not high-risk, so we apply it voluntarily.
+
+| Art. 12(3) item | Field in each audit record |
+|---|---|
+| (a) Period of each use | `started_at`, `finished_at` |
+| (b) Reference database checked | `documents_checked[]` (document id and SHA-256 of the exact PDF), `passages_retrieved[]` |
+| (c) Input data that led to a match | `request.question` and its SHA-256; `result.citations[]` (file, page, quote, document SHA-256) |
+| (d) Natural persons involved in verification | The paying account (`payment.payer`), which is identity-backed; human reviews stay in the engine's review queue (`/api/review-queue`) |
+| Traceability | Model, `verifier_version`, engine release (git commit), engine `question_id`, verdict, billing decision and reason, settlement status and transaction hash |
+
+Integrity comes from the append-only table and the hash chain. For retention of at least 6 months (Art. 19), see the go-live plan.
+
+## Links (fill in after the testnet run)
+
+- **Repository:** https://github.com/rrvelmineti/financial-document-assistant/tree/concordium-hackathon
+- **Gateway / Agent Card:** `https://<gateway>/` and `https://<gateway>/.well-known/agent-card.json`
+- **Badge check:** `https://agent-registry-mcp.concordium.com/v1/check-badge/<AGENT_TOKEN_ADDRESS>?network=testnet`
+- **CCDExplorer transactions:**
+  - `register`
+  - `setAgentURI`
+  - a settled payment (the demo prints each link)
+- **Audit head:** `https://<gateway>/audit/head`
+- **Demo video (3 minutes or less):** …
+
+## Demo script (about 3 minutes)
+
+1. **0:00–0:20, the problem.** Agents pay per call for answers they cannot check. We charge only when the answer proves itself.
+2. **0:20–0:50, the seller.** Show the gateway root, the Agent Card with the badge, and the badge-check URL returning `badge_valid: true`. Show the `register` and `setAgentURI` transactions on CCDExplorer.
+3. **0:50–2:10, `npm run demo`.**
+   - Discovery through the MCP, and every trust check passing.
+   - Question 1 (DIF net income): verified answer with page citations, charged 0.05 CCD; the settlement link and the balance drop.
+   - Question 2: the same.
+   - Question 3 (Apple revenue): not in the documents. Free, the balance is unchanged, and "our signed transaction was never submitted".
+4. **2:10–2:40, accountability.** Open one `/audit/<id>` record and run `npm run audit:verify` (chain intact). Mention the append-only trigger.
+5. **2:40–3:00, path to mainnet** (below).
+
+## Path to mainnet
+
+- **Configuration, not code.**
+  - Network: `NETWORK=ccd:9dd9ca4d19e9393877d2c44b70f89acb`
+  - Registry: `TRUSTED_REGISTRY=…:10082.0` (mainnet CIS-8004 `<10082,0>`)
+  - MCP: `CONCORDIUM_MCP_NETWORK=mainnet`
+- **Stablecoin pricing.** Switch from CCD with `PRICE_ASSET=USDR` (StablR's protocol-level token, 6 decimals) or `EURR`. The x402 Concordium scheme already supports PLT `TokenUpdate` transfers, and the buyer's spend controls recognise USDR as a USD-pegged default asset. The facilitator needs the matching `maxAmount` entry.
+- **Facilitator hardening.**
+  - Keep the sponsor key in a KMS-backed signer (`toConcordiumFacilitatorSigner` accepts any `AccountSigner`).
+  - Add rate limits per payer.
+  - Alert on the sponsor's balance.
+  - Run a second facilitator for redundancy.
+- **Audit.**
+  - Keep records for at least 6 months (Art. 19) with daily off-site backups.
+  - Anchor the chain head on chain periodically: CIS-8004 `setMetadata` on the agent with key `auditHead`, so anyone can prove the log was not rewritten.
+  - Add a per-buyer export.
+- **Business.** Per-answer pricing for agent builders in finance (analyst copilots, compliance bots) who need figures they can cite. The pay-on-verify guarantee is the selling point. The corpus grows by upload; each customer corpus would get its own registered agent and card.
+
+## Honest limitations
+
+- The verifier proves that quotes and figures are in the source. It does not prove the answer interprets them correctly. Known gaps are listed in `docs/ARCHITECTURE.md` §9. That is why billing also requires zero rejected citations.
+- The question is embedded and answered before the billing decision, so a free answer still costs us a Gemini call. Payment verification up front (signature and balance) limits abuse to funded, identified accounts.
+- The answer is generated before payment settles. If settlement fails, the gateway withholds the answer (x402 discards the buffered response) and records `settle_failed`.
+- Testnet only. CCD price, no stablecoin.

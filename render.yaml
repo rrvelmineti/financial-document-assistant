@@ -1,0 +1,104 @@
+# Render Blueprint for VerifiedAnswers on Concordium testnet.
+# New > Blueprint > pick this repo and the concordium-hackathon branch. Render asks for every
+# `sync: false` value; secrets never live in the repo. See docs/TESTNET-SETUP.md for the full order.
+#
+# Plans: free web services sleep after 15 minutes and take ~50 s to wake, longer than an x402
+# payment's validity window, so the demo uses Starter for the three services. Switch to free if you
+# keep them warm another way.
+
+databases:
+  - name: verifiedanswers-db
+    plan: free
+    databaseName: verifiedanswers
+    user: verifiedanswers
+
+services:
+  # The existing Python engine: retrieval, Gemini answer, quote-and-figure verifier.
+  - type: web
+    name: verifiedanswers-engine
+    runtime: python
+    plan: starter
+    buildCommand: pip install -r backend/requirements.txt
+    startCommand: python backend/seed.py && uvicorn app.main:create_app --factory --app-dir backend --host 0.0.0.0 --port $PORT
+    healthCheckPath: /api/health
+    envVars:
+      - key: PYTHON_VERSION
+        value: 3.12.8
+      - key: DATABASE_URL
+        fromDatabase:
+          name: verifiedanswers-db
+          property: connectionString
+      - key: DATA_DIR
+        value: /tmp/va-data
+      - key: GEMINI_API_KEY
+        sync: false
+      - key: GEMINI_MODEL
+        value: gemini-3.5-flash-lite
+      - key: INTERNAL_API_KEY          # shared with the gateway; the engine refuses everyone else
+        generateValue: true
+
+  # Self-hosted x402 facilitator: verifies payments, sponsors fees, submits to Concordium.
+  - type: web
+    name: verifiedanswers-facilitator
+    runtime: node
+    plan: starter
+    rootDir: facilitator
+    buildCommand: npm ci && npm run build
+    startCommand: npm start
+    healthCheckPath: /health
+    envVars:
+      - key: NODE_VERSION
+        value: "22"
+      - key: CCD_FACILITATOR_ADDRESS   # the sponsor account (third account, funded from the faucet)
+        sync: false
+      - key: CCD_FACILITATOR_PRIVATE_KEY
+        sync: false
+      - key: SELLER_ADDRESS            # only payments to this account are sponsored
+        sync: false
+      - key: FACILITATOR_TOKEN         # shared with the gateway
+        generateValue: true
+      - key: MAX_AMOUNT_MICROCCD
+        value: "1000000"
+
+  # The seller agent: x402 paid route, agent card, audit log.
+  - type: web
+    name: verifiedanswers-gateway
+    runtime: node
+    plan: starter
+    rootDir: gateway
+    buildCommand: npm ci && npm run build
+    startCommand: npm start
+    healthCheckPath: /health
+    envVars:
+      - key: NODE_VERSION
+        value: "22"
+      - key: PUBLIC_URL                # this service's own URL, e.g. https://verifiedanswers-gateway.onrender.com
+        sync: false
+      - key: ENGINE_URL                # e.g. https://verifiedanswers-engine.onrender.com
+        sync: false
+      - key: FACILITATOR_URL           # e.g. https://verifiedanswers-facilitator.onrender.com
+        sync: false
+      - key: SELLER_ADDRESS            # receives payments; owner and agentWallet of the registered agent
+        sync: false
+      - key: INTERNAL_API_KEY
+        fromService:
+          type: web
+          name: verifiedanswers-engine
+          envVarKey: INTERNAL_API_KEY
+      - key: FACILITATOR_TOKEN
+        fromService:
+          type: web
+          name: verifiedanswers-facilitator
+          envVarKey: FACILITATOR_TOKEN
+      - key: DATABASE_URL
+        fromDatabase:
+          name: verifiedanswers-db
+          property: connectionString
+      - key: PRICE_AMOUNT              # microCCD per verified answer (0.05 CCD)
+        value: "50000"
+      - key: PRICE_ASSET
+        value: CCD
+      - key: AGENT_ID                  # set after `npm run register`
+        sync: false
+      - key: AGENT_TOKEN_ADDRESS       # set after `npm run register`
+        sync: false
