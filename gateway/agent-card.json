@@ -1,6 +1,6 @@
 {
   "name": "VerifiedAnswers",
-  "description": "Answers questions about public US federal financial reports (FDIC 2024 annual report financial section, SEC FY2025 agency financial report, FY2025 Financial Report of the US Government). Every answer is checked before it is sold: each quote must appear word for word in the cited page and every figure must appear in the cited text. Buyers pay over x402 on Concordium only when that check passes; withheld and not-found answers are free. Every request writes a hash-chained audit record (EU AI Act Article 12 style).",
+  "description": "Answers questions about public US federal financial reports (FDIC 2024 annual report financial section, SEC FY2025 agency financial report, FY2025 Financial Report of the US Government). Every answer is checked before it is sold: each quote must appear word for word in the cited page and every figure must appear in the cited text. Each citation links to the official source PDF at the cited page. Buyers pay over x402 on Concordium only when that check passes; withheld and not-found answers are free. Available as POST /ask and as the paid MCP tool ask_verified at /mcp. Every request writes a hash-chained audit record (EU AI Act Article 12 style).",
   "url": "https://verifiedanswers-gateway.onrender.com/.well-known/agent-card.json",
   "version": "1.0.0",
   "defaultInputModes": [
@@ -18,13 +18,14 @@
     {
       "id": "verified-financial-answer",
       "name": "Verified financial answer",
-      "description": "Answer a question from the indexed financial reports with page-level citations; charged only if every quote and figure is verified.",
+      "description": "Answer a question from the indexed financial reports with page-level citations (title, page, exact quote, official source link); charged only if every quote and figure is verified. Over HTTP (POST /ask) or MCP (tool ask_verified).",
       "tags": [
         "finance",
         "verification",
         "citations",
         "x402",
-        "pay-on-verify"
+        "pay-on-verify",
+        "mcp"
       ]
     }
   ],
@@ -42,7 +43,12 @@
           "asset": "CCD",
           "amount": "50000",
           "payTo": "2z8naD6nBRhyKWaXTvk1xS68EbjEUyhgFWbkDFbWWjCmUKQH2U",
-          "endpoint": "https://verifiedanswers-gateway.onrender.com/ask"
+          "endpoint": "https://verifiedanswers-gateway.onrender.com/ask",
+          "mcp": {
+            "endpoint": "https://verifiedanswers-gateway.onrender.com/mcp",
+            "transport": "streamable-http",
+            "tool": "ask_verified"
+          }
         }
       },
       {
@@ -50,7 +56,7 @@
         "description": "Pay on verify: the x402 payment is settled only when the answer passes the quote-and-figure verifier.",
         "required": false,
         "params": {
-          "verifier": "quote-and-figure/1",
+          "verifier": "quote-and-figure/2",
           "billable": "status == answered and no citation rejected",
           "free": [
             "unverified (withheld)",
@@ -66,6 +72,11 @@
           "audit": {
             "head": "https://verifiedanswers-gateway.onrender.com/audit/head",
             "record": "https://verifiedanswers-gateway.onrender.com/audit/{audit_id}"
+          },
+          "mcp": {
+            "endpoint": "https://verifiedanswers-gateway.onrender.com/mcp",
+            "transport": "streamable-http",
+            "tool": "ask_verified"
           }
         }
       },
@@ -111,6 +122,11 @@
       "name": "x402",
       "endpoint": "https://verifiedanswers-gateway.onrender.com/ask",
       "version": "2"
+    },
+    {
+      "name": "MCP",
+      "endpoint": "https://verifiedanswers-gateway.onrender.com/mcp",
+      "version": "2025-06-18"
     },
     {
       "name": "agent-card",
