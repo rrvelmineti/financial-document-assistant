@@ -109,6 +109,7 @@ Integrity comes from the append-only table and the hash chain. For retention of 
 ## Evidence
 
 - The first full testnet run (6 December 2026): `docs/evidence/e2e-2026-12-06.md`
+- Paid MCP tool, source links and the re-pinned card with `badge_valid: true` (6 December 2026): `docs/evidence/mcp-2026-12-06.md`
 - Demo questions that are stable under strict mode: `docs/DEMO-QUESTIONS.md`
 
 ## Links (fill in after the testnet run)
