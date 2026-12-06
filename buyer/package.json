@@ -1,0 +1,28 @@
+{
+  "name": "verifiedanswers-buyer",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Buyer agent: finds VerifiedAnswers in the Concordium Agent Registry, checks its badge, and pays over x402 only for verified answers.",
+  "type": "module",
+  "engines": {
+    "node": ">=20"
+  },
+  "scripts": {
+    "demo": "tsx src/demo.ts",
+    "ask": "tsx src/demo.ts --ask",
+    "test": "vitest run",
+    "typecheck": "tsc -p tsconfig.json --noEmit"
+  },
+  "dependencies": {
+    "@concordium/web-sdk": "^12.1.0",
+    "@x402/concordium": "2.33.0",
+    "@x402/core": "2.33.0",
+    "@x402/fetch": "2.33.0"
+  },
+  "devDependencies": {
+    "@types/node": "^22.20.7",
+    "tsx": "^4.23.15",
+    "typescript": "^5.9.3",
+    "vitest": "^5.1.2"
+  }
+}

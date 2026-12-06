@@ -1,0 +1,125 @@
+/**
+ * Finding and trusting a seller through the Concordium Agent Registry (CIS-8004).
+ *
+ * Trust is anchored in the registry contract, not in anything the seller says about itself:
+ *   1. the agent NFT exists in the known registry contract and is Active;
+ *   2. the card served at its agent_uri hashes to the metadata_hash pinned on chain;
+ *   3. the card carries a well-formed "Verified by Concordium" badge naming this token and registry,
+ *      and Concordium's hosted checker agrees (badge_valid);
+ *   4. the on-chain agentWallet is where we will send money (checked again before every payment).
+ * Every Concordium account owner has been identified by an identity provider, so the agent's owner
+ * is an identified party, without the buyer learning who they are.
+ */
+import { createHash } from "node:crypto";
+
+export const MCP_URL = process.env.CONCORDIUM_MCP_URL || "https://agent-registry-mcp.concordium.com/mcp";
+export const MCP_NETWORK = process.env.CONCORDIUM_MCP_NETWORK || "testnet";
+export const TESTNET_CAIP2 = "ccd:4221332d34e1694168c2a0c0b3fd0f27";
+/** The CIS-8004 registry we trust, as CAIP-10: <chain>:<index>.<subindex>. */
+export const TRUSTED_REGISTRY = process.env.TRUSTED_REGISTRY || `${TESTNET_CAIP2}:12802.0`;
+export const BADGE_EXTENSION = "https://docs.concordium.com/a2a-extensions/concordium-badge/v1";
+
+export interface AgentRecord {
+  token_id: string | number;
+  token_address?: string;
+  owner_account: string;
+  agent_uri: string | null;
+  metadata_hash_hex: string | null;
+  agent_wallet: string | null;
+  status: string;
+}
+
+export interface BadgeVerdict {
+  badge_valid: boolean;
+  checks?: Record<string, boolean>;
+  issues?: Array<{ message: string }>;
+}
+
+export interface Check {
+  name: string;
+  ok: boolean;
+  detail: string;
+}
+
+export interface TrustReport {
+  ok: boolean;
+  checks: Check[];
+  card: any;
+  endpoint: string | null;
+  agentWallet: string | null;
+}
+
+let rpcId = 0;
+export async function mcp<T = any>(tool: string, args: Record<string, unknown>, fetchImpl: typeof fetch = fetch): Promise<T> {
+  const res = await fetchImpl(MCP_URL, {
+    method: "POST",
+    headers: { "content-type": "application/json", accept: "application/json, text/event-stream" },
+    body: JSON.stringify({ jsonrpc: "2.0", id: ++rpcId, method: "tools/call", params: { name: tool, arguments: { network: MCP_NETWORK, ...args } } }),
+  });
+  if (!res.ok) throw new Error(`Concordium MCP ${tool}: HTTP ${res.status}`);
+  const body = (await res.json()) as { result?: { content?: Array<{ text: string }>; isError?: boolean }; error?: { message: string } };
+  if (body.error || body.result?.isError) throw new Error(`Concordium MCP ${tool}: ${body.error?.message ?? body.result?.content?.[0]?.text}`);
+  return JSON.parse(body.result?.content?.[0]?.text ?? "null") as T;
+}
+
+export const sha256Hex = (data: Uint8Array) => createHash("sha256").update(data).digest("hex");
+
+/** Registered, active agents whose agent_uri matches the query (substring match on the registry indexer). */
+export async function searchAgents(query: string): Promise<AgentRecord[]> {
+  const found = await mcp<{ agents?: AgentRecord[] }>("search_agents", { q: query, limit: 50 });
+  return (found.agents ?? []).filter((a) => a.status === "Active").sort((a, b) => Number(b.token_id) - Number(a.token_id));
+}
+
+const caipAccount = (value: unknown) => (typeof value === "string" ? value.split(":").at(-1) ?? null : null);
+
+/** Pure trust decision from what the registry, the seller's URL and the badge checker returned. */
+export function assessTrust(agent: AgentRecord, cardBytes: Uint8Array | null, badge: BadgeVerdict | null, tokenAddress: string): TrustReport {
+  const checks: Check[] = [];
+  const add = (name: string, ok: boolean, detail: string) => checks.push({ name, ok, detail });
+
+  add("registered and active in the CIS-8004 registry", agent.status === "Active", `token ${agent.token_id}, status ${agent.status}`);
+
+  let card: any = null;
+  if (cardBytes) {
+    try {
+      card = JSON.parse(Buffer.from(cardBytes).toString("utf8"));
+    } catch {
+      card = null;
+    }
+  }
+  const hash = cardBytes ? sha256Hex(cardBytes) : null;
+  add("agent card fetched from its registered URI", Boolean(card), agent.agent_uri ?? "no agent_uri on chain");
+  add("card SHA-256 matches the hash pinned on chain", Boolean(hash && hash === agent.metadata_hash_hex), `served ${hash?.slice(0, 16) ?? "-"}…, on chain ${agent.metadata_hash_hex?.slice(0, 16) ?? "-"}…`);
+
+  const ext = (card?.capabilities?.extensions ?? []).find((e: any) => e?.uri === BADGE_EXTENSION);
+  const params = ext?.params ?? {};
+  const badgeToken = typeof params.tokenAddress === "string" ? params.tokenAddress.split(":").at(-1) : null;
+  add("card carries the Verified by Concordium badge for this token", Boolean(ext) && badgeToken === tokenAddress, `badge token ${badgeToken ?? "none"}`);
+  add("badge names the trusted registry contract", params?.contracts?.cis8004 === TRUSTED_REGISTRY, `${params?.contracts?.cis8004 ?? "none"}`);
+  const registered = (card?.registrations ?? []).some((r: any) => String(r?.agentId) === String(agent.token_id) && r?.agentRegistry === TRUSTED_REGISTRY);
+  add("card's ERC-8004 registration points back to this token", registered, `agentId ${agent.token_id} @ ${TRUSTED_REGISTRY}`);
+  add("Concordium badge checker says badge_valid", badge?.badge_valid === true, badge?.issues?.map((i) => i.message).join("; ") || "hosted check passed");
+
+  const wallet = agent.agent_wallet;
+  add("payment wallet is set on chain", Boolean(wallet), `agentWallet ${wallet ?? "none"}`);
+  const badgeWallet = caipAccount(params.agentWallet);
+  add("badge wallet agrees with the on-chain agentWallet", !badgeWallet || badgeWallet === wallet, `${badgeWallet ?? "not stated"}`);
+
+  const x402 = (card?.services ?? []).find((s: any) => s?.name === "x402")?.endpoint ?? null;
+  add("card advertises an x402 endpoint", typeof x402 === "string" && /^https?:\/\//.test(x402) && card?.x402Support === true, x402 ?? "none");
+
+  return { ok: checks.every((c) => c.ok), checks, card, endpoint: x402, agentWallet: wallet };
+}
+
+/** Resolve an agent by token address and run every trust check against live data. */
+export async function verifyAgent(tokenAddress: string, fetchImpl: typeof fetch = fetch): Promise<{ agent: AgentRecord; report: TrustReport }> {
+  const agent = await mcp<AgentRecord>("agent_by_token_address", { token_address: tokenAddress });
+  if (!agent) throw new Error(`No agent with token address ${tokenAddress}.`);
+  let cardBytes: Uint8Array | null = null;
+  if (agent.agent_uri) {
+    const r = await fetchImpl(agent.agent_uri, { cache: "no-store", signal: AbortSignal.timeout(20_000) }).catch(() => null);
+    if (r?.ok) cardBytes = new Uint8Array(await r.arrayBuffer());
+  }
+  const badge = await mcp<BadgeVerdict>("check_badge", { id: tokenAddress }).catch(() => null);
+  return { agent, report: assessTrust(agent, cardBytes, badge, tokenAddress) };
+}

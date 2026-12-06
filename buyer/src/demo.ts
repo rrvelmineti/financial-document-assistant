@@ -1,0 +1,123 @@
+/**
+ * The buyer agent, narrated for the demo:
+ *   1. discover the seller in the Concordium Agent Registry (hosted MCP),
+ *   2. check the Verified by Concordium badge and the on-chain card hash,
+ *   3. ask questions, paying over x402 only for verified answers,
+ *   4. prove it: on-chain balance before/after, the settlement transaction, and the audit record.
+ *
+ *   npm run demo                         three questions: two answerable, one not in the documents
+ *   npm run ask -- "your question"       one question
+ *
+ * Env: BUYER_ADDRESS + BUYER_PRIVATE_KEY (or BUYER_WALLET_FILE); optional AGENT_TOKEN_ADDRESS
+ * (else the registry is searched for AGENT_QUERY, default "verifiedanswers"); MAX_PRICE_MICROCCD.
+ */
+import { createHash } from "node:crypto";
+import { decodePaymentResponseHeader } from "@x402/fetch";
+import { getExplorerTxUrl } from "@x402/concordium";
+import { payingFetch, type Offer } from "./pay.js";
+import { mcp, searchAgents, TESTNET_CAIP2, verifyAgent, type TrustReport } from "./registry.js";
+import { balance, buyerAccount, ccd, grpcClient } from "./wallet.js";
+
+const DEMO_QUESTIONS = [
+  "What was the Deposit Insurance Fund's net income for 2024?",
+  "What was the U.S. government's budget deficit for fiscal year 2025?",
+  "What was Apple's total revenue in fiscal year 2025?",
+];
+
+const bold = (s: string) => `\x1b[1m${s}\x1b[0m`;
+const green = (s: string) => `\x1b[32m${s}\x1b[0m`;
+const red = (s: string) => `\x1b[31m${s}\x1b[0m`;
+const dim = (s: string) => `\x1b[2m${s}\x1b[0m`;
+const step = (n: number, s: string) => console.log(`\n${bold(`${n}. ${s}`)}`);
+
+const network = process.env.NETWORK || TESTNET_CAIP2;
+const maxAmount = BigInt(process.env.MAX_PRICE_MICROCCD || "100000"); // 0.1 CCD budget per answer
+const argv = process.argv.slice(2);
+const askIndex = argv.indexOf("--ask");
+const questions = askIndex >= 0 ? [argv.slice(askIndex + 1).join(" ")].filter(Boolean) : DEMO_QUESTIONS;
+
+async function findSeller(): Promise<{ tokenAddress: string; report: TrustReport }> {
+  const given = process.env.AGENT_TOKEN_ADDRESS?.trim();
+  const candidates: string[] = [];
+  if (given) candidates.push(given);
+  else {
+    const query = process.env.AGENT_QUERY || "verifiedanswers";
+    const agents = await searchAgents(query);
+    console.log(`   search_agents("${query}") on testnet: ${agents.length} active match(es)`);
+    for (const a of agents) {
+      candidates.push(a.token_address ?? (await mcp<{ token_address: string }>("token_address", { contract_index: 12802, token_id: String(a.token_id) })).token_address);
+    }
+  }
+  for (const tokenAddress of candidates) {
+    const { agent, report } = await verifyAgent(tokenAddress);
+    console.log(`   candidate token ${agent.token_id} (${tokenAddress}) at ${agent.agent_uri}`);
+    if (report.ok || given) return { tokenAddress, report };
+  }
+  throw new Error("No trustworthy VerifiedAnswers agent found in the registry.");
+}
+
+async function main() {
+  const account = buyerAccount();
+  const grpc = grpcClient(network);
+
+  step(1, "Discover the seller in the Concordium Agent Registry (CIS-8004, via the hosted MCP)");
+  const { tokenAddress, report } = await findSeller();
+
+  step(2, `Check the "Verified by Concordium" badge before paying anyone`);
+  for (const c of report.checks) console.log(`   ${c.ok ? green("✓") : red("✗")} ${c.name} ${dim(c.detail)}`);
+  if (!report.ok) {
+    console.log(red("\n   Not trusted: refusing to pay this agent."));
+    process.exit(1);
+  }
+  console.log(green(`   Trusted. Badge: https://agent-registry-mcp.concordium.com/v1/check-badge/${tokenAddress}?network=testnet`));
+
+  const pay = payingFetch(account, { network, asset: "CCD", payTo: report.agentWallet!, maxAmount }, (offer: Offer) => {
+    console.log(dim(`   x402 offer: ${offer.amount} ${offer.asset} to ${offer.payTo} on ${offer.network}; signing a sponsored transfer (not submitted by us)`));
+  });
+
+  step(3, `Ask, paying only for verified answers (buyer ${account.address})`);
+  const start = await balance(grpc, account.address);
+  console.log(`   balance: ${ccd(start)}`);
+
+  let paid = 0n;
+  for (const question of questions) {
+    console.log(`\n   ${bold("Q:")} ${question}`);
+    const before = await balance(grpc, account.address);
+    const res = await pay(report.endpoint!, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ question }) });
+    const body = (await res.json().catch(() => ({}))) as any;
+    if (!res.ok) {
+      console.log(red(`   HTTP ${res.status}: ${body.error ?? JSON.stringify(body)}`));
+      continue;
+    }
+    const receipt = res.headers.get("payment-response") ? decodePaymentResponseHeader(res.headers.get("payment-response")!) : null;
+    const after = await balance(grpc, account.address);
+
+    if (body.answer && body.status === "answered") console.log(`   ${bold("A:")} ${body.answer}`);
+    else console.log(`   ${bold("A:")} ${body.status === "unverified" ? "(withheld)" : body.answer ?? "(none)"} ${dim(body.reason ?? "")}`);
+    for (const c of body.citations ?? []) console.log(dim(`      ↳ ${c.filename} p.${c.page}: "${c.quote}"`));
+    console.log(`   verdict: ${body.status}; ${body.billable ? green("CHARGED") : green("FREE")} ${dim(body.billing_reason)}`);
+    if (receipt?.transaction) {
+      console.log(`   settlement: ${getExplorerTxUrl(network as `${string}:${string}`, receipt.transaction) ?? receipt.transaction}`);
+      paid += BigInt(body.charge?.amount ?? 0);
+    } else console.log(dim("   settlement: none — our signed transaction was never submitted"));
+    if (before !== null && after !== null) console.log(`   balance: ${ccd(before)} → ${ccd(after)} (${after === before ? "unchanged" : `-${ccd(before - after)}`})`);
+
+    const audit = (await (await fetch(body.audit_url)).json().catch(() => null)) as any;
+    if (audit?.record_json) {
+      const intact = createHash("sha256").update(audit.prev_hash + audit.record_json).digest("hex") === audit.record_hash;
+      const rec = JSON.parse(audit.record_json);
+      const matches = (rec.payment.transaction ?? "") === (receipt?.transaction ?? "");
+      console.log(`   audit: ${body.audit_url} #${audit.seq} ${intact && matches ? green("hash ✓") : red("MISMATCH")} ${dim(`(${rec.payment.settlement_status})`)}`);
+    }
+  }
+
+  step(4, "Summary");
+  const end = await balance(grpc, account.address);
+  console.log(`   asked ${questions.length}, paid for verified answers: ${ccd(paid)}; balance ${ccd(start)} → ${ccd(end)}`);
+  console.log(dim("   Fees were sponsored by the seller's facilitator: the buyer spends only the price of verified answers."));
+}
+
+main().catch((error) => {
+  console.error(red(error instanceof Error ? error.message : String(error)));
+  process.exit(1);
+});
