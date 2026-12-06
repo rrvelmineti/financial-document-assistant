@@ -1,162 +1,179 @@
-# Financial Document Assistant
+# VerifiedAnswers
 
-> **VerifiedAnswers (Concordium Trusted Agents Hackathon).** On this branch the assistant is also a
-> paid agent: AI agents pay over x402 on Concordium testnet **only for answers that pass the
-> verifier**, and every answer writes a hash-chained audit record. The seller is registered in the
-> Concordium Agent Registry (CIS-8004) with a Verified by Concordium badge.
-> [Submission write-up](docs/HACKATHON.md) · [testnet setup](docs/TESTNET-SETUP.md) ·
-> `gateway/` (x402 seller) · `facilitator/` (sponsoring facilitator) · `buyer/` (buyer agent)
+**AI agents pay on Concordium only for financial answers that pass a source check.**
 
-Ask questions about financial reports and see the exact line behind every answer. The assistant
-answers only from passages it finds in your documents, must quote its evidence word for word, and
-**every quote and every figure is checked against the page before you see it**. When the documents
-don't contain the answer, it says so.
+*Concordium Trusted Agents Hackathon submission. Runs on Concordium testnet.*
 
-![An answer checked against the source, with the quoted lines highlighted](docs/screenshots/answer.png)
+## The problem
 
-*The real FDIC 2024 financial section, with real retrieval and verification. The model's reply in this screenshot was simulated, because Gemini was not reachable from the build environment.*
+Agents pay for wrong answers. x402 bills a wrong answer the same as a right one.
 
-- **Stack:** Python, FastAPI, FAISS, Gemini (embeddings and answers), PostgreSQL, React, TypeScript
-- **Evaluated on** three public U.S. government financial reports (FDIC, SEC, Treasury; 410 pages)
-  with 25 questions, 5 of which the documents cannot answer
-- **Docs:** [implementation playbook](docs/implementation-playbook.md) ·
-  [problem statement](docs/problem-statement.md) · [user stories](docs/user-stories.md) ·
-  [risk note](docs/risk-note.md) · [UAT](docs/uat.md) · [evaluation questions](evaluation/questions.json)
+A buyer agent cannot tell a real figure from an invented one. Paying per call rewards confident output, not
+correct output. In finance, a wrong number costs more than no number.
 
-## The implementation case
+VerifiedAnswers flips this. The seller agent checks every answer against the source page before it is sold.
+If the check fails, or the documents don't hold the answer, the buyer pays nothing.
 
-**Client problem.** A finance team searches long reports for figures by hand, and a wrong figure in a
-board pack costs more than a slow one.
-**What was delivered.** An assistant that answers only from the client's documents, shows the exact
-source line, and withholds any answer it cannot verify.
-**How it is rolled out safely.** Go-live criteria are agreed before the pilot and checked by code
-(`evaluation/go_live.py`). Withheld and not-found answers go to a human review queue, and a usage
-report tracks adoption and quality during hypercare. The full plan, from discovery questions to
-handover, is in the [implementation playbook](docs/implementation-playbook.md).
+## How it works
 
-## How an answer is made
+1. **Find.** The buyer agent searches the Concordium Agent Registry (CIS-8004) through Concordium's hosted
+   registry MCP and finds the seller, agent `1843`.
+2. **Trust.** The buyer fetches the seller's Agent Card. It checks that the card's SHA-256 matches the hash
+   pinned on chain, that the Verified by Concordium badge is valid, and that the agent is active. It will only
+   pay the `agentWallet` registered on chain.
+3. **Sign.** The gateway answers `402 Payment Required` (x402, Concordium `exact` scheme, 0.05 CCD). The buyer
+   signs a sponsored transfer, so it needs no CCD for fees. The seller's facilitator verifies the signature,
+   amount, recipient and balance before any work starts.
+4. **Answer and check.** The engine answers from public US government financial reports. A deterministic
+   verifier checks that every quote appears word for word on the cited page and every figure appears in a
+   cited quote.
+5. **Settle or skip.** Verified: the facilitator settles the payment on chain. Withheld or not found: settlement
+   is skipped and the signed transfer is never submitted. Either way, the answer gets a hash-chained audit
+   record.
 
+```mermaid
+sequenceDiagram
+    autonumber
+    participant B as Buyer agent
+    participant R as Concordium registry MCP
+    participant G as Gateway (seller)
+    participant F as Facilitator (sponsor)
+    participant E as Engine and verifier
+    participant C as Concordium testnet
+
+    B->>R: search_agents, agent_by_token_address, check_badge
+    R-->>B: agent 1843: card URL, pinned hash, agentWallet, badge_valid
+    B->>G: GET Agent Card, compare SHA-256 with the pinned hash
+    B->>G: POST /ask (no payment)
+    G-->>B: 402: 0.05 CCD to agentWallet
+    B->>G: POST /ask with a signed sponsored transfer
+    G->>F: verify payment
+    G->>E: question
+    E-->>G: answer and verifier result
+    alt verified answer
+        G->>F: settle
+        F->>C: co-sign as sponsor and submit
+        G-->>B: answer, receipt with tx hash, audit_id
+    else withheld or not found
+        G-->>B: answer, no charge, audit_id (transfer never submitted)
+    end
 ```
-PDF ─> text by page ─> passages (never cross a page) ─> embeddings ─> FAISS
-                                                                        │
-question ─> embedding ─> top 10 passages ─> Gemini: answer + exact quotes (JSON)
-                                                        │
-                                       verify: quote is in its passage?
-                                               every figure is in a cited passage?
-                                                        │
-                       answered with highlighted source  /  withheld with reason  /  not found
-```
 
-| Outcome | When | What you see |
+## Concordium components used
+
+| Component | What it does here | Where in the code |
 | --- | --- | --- |
-| Checked against the source | Every quote is found in its passage and every figure is in the cited text | The answer, and each source passage with the quoted line highlighted and a link to the official PDF at that page |
-| Answer withheld | A quote isn't in the passage, a figure isn't in the source, or a citation points nowhere | The reason, and the passages so you can read them yourself |
-| Not in these documents | The model reports the passages don't contain the answer | Exactly that |
-| Relevant passages | No Gemini key is set | The most relevant passages, no generated answer |
+| **Agent Registry (CIS-8004, contract `<12802,0>`)** | The seller is minted as agent `1843`; the card's hash is pinned with `setAgentURI`; the buyer discovers the seller here, and `agentWallet` is the only address it will pay. | [`gateway/scripts/register.ts`](gateway/scripts/register.ts), [`gateway/scripts/pin.ts`](gateway/scripts/pin.ts), [`buyer/src/registry.ts`](buyer/src/registry.ts), [`buyer/src/pay.ts`](buyer/src/pay.ts) |
+| **Agent Card** (ERC-8004 + A2A) | Describes the service, price, x402 endpoint and MCP endpoint. Served byte for byte so its hash matches the chain. | [`gateway/agent-card.json`](gateway/agent-card.json), built by [`gateway/scripts/make-card.ts`](gateway/scripts/make-card.ts), served by [`gateway/src/app.ts`](gateway/src/app.ts) |
+| **Verified by Concordium badge** | Built into the card with `build_agent_badge`. The buyer checks it locally and with the hosted `check_badge`; the dashboard shows its live status. | [`gateway/scripts/make-card.ts`](gateway/scripts/make-card.ts), [`gateway/scripts/check.ts`](gateway/scripts/check.ts), [`buyer/src/registry.ts`](buyer/src/registry.ts), [`gateway/src/dashboard.ts`](gateway/src/dashboard.ts) |
+| **x402, Concordium `exact` scheme** | The gateway's paywall, with an `onBeforeSettle` hook that skips settlement unless the answer is billable. Our own facilitator verifies and settles. | [`gateway/src/app.ts`](gateway/src/app.ts), [`gateway/src/billing.ts`](gateway/src/billing.ts), [`facilitator/src/app.ts`](facilitator/src/app.ts), [`buyer/src/pay.ts`](buyer/src/pay.ts) |
+| **Sponsored transactions** | Every payment is a V1 sponsored transfer. The facilitator pays the fee, but only for payments to our seller, in CCD, under a cap. | [`facilitator/src/app.ts`](facilitator/src/app.ts) (`policyViolation`), [`buyer/src/wallet.ts`](buyer/src/wallet.ts) |
+| **Hosted registry MCP** | All registry transactions are built with its `build_*` tools and signed locally. The buyer uses `search_agents`, `agent_by_token_address` and `check_badge`. | [`.mcp.json`](.mcp.json), [`gateway/scripts/lib.ts`](gateway/scripts/lib.ts), [`buyer/src/registry.ts`](buyer/src/registry.ts) |
+| **Paid MCP tool** | The same pay-on-verify service as the MCP tool `ask_verified`, over the x402 MCP transport. | [`gateway/src/mcp.ts`](gateway/src/mcp.ts), [`buyer/src/mcp-ask.ts`](buyer/src/mcp-ask.ts) |
+| **Identity layer** | Seller, buyer and sponsor are identity-backed Concordium accounts, so money goes to an identified party. Each audit record names the paying account. | [`gateway/src/audit.ts`](gateway/src/audit.ts) (`payment.payer`) |
 
-## Evaluation
+The billing rule is one function: [`isBillable`](gateway/src/billing.ts) charges only when the status is
+`answered` and no citation was rejected. The verifier is [`backend/app/answer.py`](backend/app/answer.py).
 
-`evaluation/questions.json` has 25 questions written from the three reports in
-[`documents/`](documents/README.md). Each of the 20 answerable questions has the figure the answer
-must contain and the pages that hold the evidence; 5 questions are not answered anywhere in the
-documents (checked by searching all 410 pages).
+## Live links (testnet)
 
-| Measure | Result |
+The services run on Render's free plan. The first request after 15 quiet minutes takes about 50 seconds.
+
+| What | Link |
 | --- | --- |
-| Retrieval, offline keyword search: evidence page in the top 10 passages | **17 of 20** ([results](evaluation/results/retrieval-hashing.md)) |
-| Retrieval, Gemini embeddings | Run `python evaluation/run_eval.py --answers` |
-| Answer accuracy, citation accuracy, unanswerable questions declined | Run `python evaluation/run_eval.py --answers` |
+| Gateway | https://verifiedanswers-gateway.onrender.com |
+| Dashboard: agent, live badge status, latest 20 answers with charges and CCDExplorer links | https://verifiedanswers-gateway.onrender.com/dashboard |
+| MCP endpoint (tool `ask_verified`; MCP clients POST to it, so a browser shows 405) | https://verifiedanswers-gateway.onrender.com/mcp |
+| Agent Card | https://verifiedanswers-gateway.onrender.com/.well-known/agent-card.json |
+| Public badge check (expect `badge_valid: true`) | https://agent-registry-mcp.concordium.com/v1/check-badge/JyP9UrFVDuoLXrDcfXPYK?network=testnet |
+| Audit chain head | https://verifiedanswers-gateway.onrender.com/audit/head |
 
-The full run needs a Gemini key and writes its results to `evaluation/results/`.
+Agent id `1843`, token address `JyP9UrFVDuoLXrDcfXPYK`, registry contract `<12802,0>`, seller and `agentWallet`
+`2z8naD6nBRhyKWaXTvk1xS68EbjEUyhgFWbkDFbWWjCmUKQH2U`.
 
-### Go-live gate
+### On CCDExplorer
 
-```
-python evaluation/go_live.py
-```
-
-Compares the latest full evaluation with the criteria in
-[`evaluation/go_live_criteria.json`](evaluation/go_live_criteria.json) (no invented answers, at least
-80% answer accuracy, at least 85% citation accuracy) and writes a GO, NO-GO or NOT READY decision with a
-sign-off line to `evaluation/results/go-live.md`. With only the offline run, the decision is NOT READY.
-
-## After go-live: review queue and usage
-
-| Endpoint | Purpose |
+| Step | Transaction |
 | --- | --- |
-| `GET /api/review-queue` | Withheld and not-found answers no one has reviewed yet |
-| `POST /api/reviews/{question_id}` | Record a reviewer's decision: `confirmed_gap`, `answer_found`, `retrieval_miss`, `document_missing` or `other` |
-| `GET /api/usage` | Questions asked, share answered, withheld and not found, median latency, reviews outstanding |
+| `register`: mint agent 1843 | [`2b9c8635…`](https://ccdexplorer.io/testnet/transaction/2b9c8635d58dd031569cf5ccd93bd5e06e68af4cc9c9c404a3fef740da639d90) |
+| `setAgentURI`: first pin of the card hash | [`6c7aedd2…`](https://ccdexplorer.io/testnet/transaction/6c7aedd2fc27338192893717372b9be623953aee70e34b2f373f3844591ce8fd) |
+| `setAgentURI`: re-pin after adding the MCP endpoint (current card) | [`ddc60281…`](https://ccdexplorer.io/testnet/transaction/ddc602816ba44ca284bbd6c7e2abe8626819f77103a62b02f1a9a5ccfff943a2) |
+| Paid answer over HTTP: DIF net income 2024 | [`9f8e2e34…`](https://ccdexplorer.io/testnet/transaction/9f8e2e34db31de1eee83730ef0a8f8e0e805a76807e036304a96c60aa4e3e701) |
+| Paid answer over HTTP: US budget deficit FY2025 | [`071efd75…`](https://ccdexplorer.io/testnet/transaction/071efd7573e18865035865cf3bd89faa328da11f02c74adc60245725e1876e66) |
+| Paid answer over MCP: US budget deficit FY2025 | [`610cb845…`](https://ccdexplorer.io/testnet/transaction/610cb845ece25ce92b60e425a44c3e97df2ebf6bbd408ea65aad5fdcf64b452b) |
+| Paid answer over HTTP: debt-to-GDP FY2025 | [`d5fa6eb5…`](https://ccdexplorer.io/testnet/transaction/d5fa6eb5f15e8cc7c2cbd501e350cc0065be29aafff0fcabb6d2754918ac7f35) |
 
-## Run it
+Free answers (Apple revenue, not in the documents) have no transaction: the signed transfer was never submitted
+and the buyer's balance did not change. Full runs with balances and audit hashes are in
+[`docs/evidence/`](docs/evidence/).
 
-Python 3.10+ and Node 20+.
+## Run the demo
 
-```
-python -m pip install -r backend/requirements-dev.txt
-cd frontend && npm install && npm run build && cd ..
+You need Node 22 and a funded testnet buyer account
+([faucet and setup](docs/TESTNET-SETUP.md)). The buyer never needs CCD for fees.
 
-# PowerShell: $env:GEMINI_API_KEY="..."; $env:GEMINI_MODEL="..."
-uvicorn app.main:create_app --factory --app-dir backend
-```
-
-Open http://localhost:8000 and upload the PDFs from `documents/`. Without a key the app still runs
-and shows the most relevant passages.
-
-**PostgreSQL:** `docker compose up -d`, then set
-`DATABASE_URL=postgresql+psycopg://fda:fda@localhost:5432/fda`. Without it, records go to a local
-SQLite file in `data/`.
-
-**Development:** run `npm run dev` in `frontend/` (port 5173, proxying `/api` to port 8000).
-
-**Tests:**
-
-```
-cd backend && python -m unittest discover -s tests -t . -v
-cd frontend && npm test
-python evaluation/run_eval.py              # offline retrieval evaluation
+```bash
+cd buyer && npm ci
+export BUYER_ADDRESS=<buyer address> BUYER_PRIVATE_KEY=<buyer key>
+export CCD_SUBMIT=wallet-proxy   # only if outbound gRPC port 20000 is blocked
 ```
 
-CI runs the backend tests on PostgreSQL 17 (Python 3.10 and 3.12) and on Windows, the offline
-evaluation, and the frontend tests and build.
+```bash
+npm run demo
+```
 
-## Design decisions
+Finds agent 1843 in the registry, prints every trust check, then asks the five
+[demo questions](docs/DEMO-QUESTIONS.md) over HTTP. Four are verified and charged 0.05 CCD each, with a
+CCDExplorer link and the balance drop. The Apple question is not in the documents and is free; the balance is
+unchanged. Each answer's audit record is re-hashed and matched to its receipt.
 
-- **Verify, don't trust.** The model must return exact quotes; code checks them. Quotes are compared
-  without whitespace, because PDF extraction splits words ("de creased", "b illion").
-- **Numbers must come from the source.** Any figure in an answer must appear in a cited passage or
-  in the question. Calculated figures are withheld by design (see the [risk note](docs/risk-note.md)).
-- **Passages never cross pages,** so every citation has one page.
-- **Statement tables keep their units and years.** "(Dollars in Thousands)" and "2024 2023" are often
-  extracted far from the figures; they are attached to each passage from that page and shown to the
-  model, but kept out of the search vectors so they don't distort retrieval.
-- **PostgreSQL holds the record:** documents, passages, vectors, a log of every question and
-  outcome, and reviewers' decisions. FAISS is rebuilt from it on start-up, so there is one source of truth.
-- **Offline mode.** Without a key, keyword-hashing search keeps the app, tests and CI working with no
-  network.
+```bash
+npm run mcp-ask -- --demo
+```
 
-## How I used AI to build this
+The same purchase as an MCP client: tool `ask_verified` at `/mcp`, one charged and one free question.
 
-- **Requirements.** An AI assistant drafted the problem statement and user stories from a short
-  brief. My edits are recorded in the review log in [user-stories.md](docs/user-stories.md).
-- **Build.** I set the finish line first, then built with an AI coding assistant in small steps,
-  running each step before moving on.
-- **Evaluation from the real documents.** Every expected answer was found in the extracted text, and
-  the pages holding the evidence were computed by code rather than typed from memory. The 5
-  unanswerable questions were confirmed absent by searching all 410 pages.
-- **What testing on real documents caught:**
-  - PDF extraction splits words and spaces out letters, so exact quote matching would have rejected
-    correct answers. Matching now ignores whitespace on both server and interface.
-  - Statement tables lose their year headers and units. A first fix put them into the passage text,
-    which lowered retrieval from 16 to 15 of 20 (measured with the top 6 passages at the time); they are
-    now stored separately and shown to the model, restoring 16 of 20. With today's top 10 it is 17 of 20.
-  - The verifier first rejected a correct answer because it repeated the year from the question.
-    Numbers from the question are now allowed.
-  - In the first interface, two quotes from one passage showed the passage twice; they now share one
-    highlighted slip.
+```bash
+npm run demo -- --negative
+```
 
-## Limits
+Adds two fake sellers: one not in the registry, and an impostor that asks to be paid to another account. The
+buyer refuses both before signing anything.
 
-See the [risk note](docs/risk-note.md). In short: confirm the year column and units of any figure
-from a table, treat "not found" as "not found in the retrieved passages", and note that scanned PDFs
-need OCR first.
+**Check without running anything:** open the [dashboard](https://verifiedanswers-gateway.onrender.com/dashboard)
+and the [badge check](https://agent-registry-mcp.concordium.com/v1/check-badge/JyP9UrFVDuoLXrDcfXPYK?network=testnet),
+or replay the audit chain:
+
+```bash
+cd gateway && npm ci && GATEWAY_URL=https://verifiedanswers-gateway.onrender.com npm run audit:verify
+```
+
+## Honest limitations
+
+- **Testnet only**, priced in CCD. A stablecoin (PLT) and mainnet are configuration changes that are not done yet.
+- **Three public reports only**: FDIC, SEC and US Treasury, 410 pages. Buyers cannot upload their own documents
+  through the paid route yet.
+- **Render free plan.** Services sleep after 15 minutes; the first call takes about 50 seconds. The buyer waits
+  for all three services before it signs anything.
+- **The verifier proves quotes and figures are in the source**, not that the answer interprets them correctly.
+  Calculated figures are withheld by design.
+- **A free answer still costs us a model call.** Verifying the payment first limits this to funded, identified
+  accounts.
+
+## More
+
+- [docs/HACKATHON.md](docs/HACKATHON.md): the submission write-up, EU AI Act Article 12 mapping, related work
+- [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md): services, payment and audit flow
+- [docs/evidence/](docs/evidence/): testnet runs with every transaction, balance and audit hash
+- [docs/DEMO-QUESTIONS.md](docs/DEMO-QUESTIONS.md): the demo questions and their three-run stability check
+- [docs/TESTNET-SETUP.md](docs/TESTNET-SETUP.md): accounts, deploy, register, pin, badge
+- [docs/ORIGINAL-README.md](docs/ORIGINAL-README.md): the Financial Document Assistant this is built on
+  (retrieval, verifier, evaluation, review queue)
+
+| Folder | What it is |
+| --- | --- |
+| `backend/` | Python engine (FastAPI): retrieval, answer and strict verifier |
+| `gateway/` | x402 seller: paid `/ask` and `/mcp`, audit chain, Agent Card, dashboard, registry scripts |
+| `facilitator/` | x402 facilitator: verifies and settles payments, sponsors fees |
+| `buyer/` | Buyer agent: registry discovery, badge check, pays only for verified answers |
+| `frontend/` | The original web interface for analysts |
