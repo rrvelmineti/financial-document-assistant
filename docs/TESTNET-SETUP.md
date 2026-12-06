@@ -131,6 +131,8 @@ cd buyer && npm ci
 export BUYER_ADDRESS=<buyer address> BUYER_PRIVATE_KEY=<buyer key>
 ```
 
+If gRPC to the node on port 20000 is blocked (for example in a cloud session behind an HTTPS-only proxy), also `export CCD_SUBMIT=wallet-proxy`. The buyer then reads its nonce and balances through the testnet wallet-proxy over HTTPS. Signing still happens locally, and the seller's facilitator still submits the payment.
+
 ```bash
 npm run demo
 ```
@@ -169,7 +171,7 @@ runs the demo and then a step 6 with two fake sellers. Each answers with a valid
 - **a)** a local endpoint that is not in the Agent Registry. The buyer searches the registry for the endpoint's host and finds no agent whose card is at that origin and advertises that endpoint.
 - **b)** the registered agent's own endpoint, answered by an impostor asking to be paid to another account. This is simulated: the buyer's request for the registered `/ask` URL is routed to a local fake, as a hijacked DNS entry or a compromised proxy would do. The registry lookup and trust checks are real. The buyer refuses because `payTo` is not the on-chain `agentWallet`.
 
-The step prints the signatures made with the buyer's key (0), the signed payments the fakes received (0), and the buyer's balance before and after (unchanged), and exits non-zero if any of these fail. `npm run negative` runs only this step. Balances come from the node over gRPC, or from the wallet-proxy over HTTPS where port 20000 is blocked.
+The step prints the signatures made with the buyer's key (0), the signed payments the fakes received (0), and the buyer's balance before and after (unchanged), and exits non-zero if any of these fail. `npm run negative` runs only this step. With `CCD_SUBMIT=wallet-proxy`, balances are read over HTTPS.
 
 ## 5. Check the audit log
 

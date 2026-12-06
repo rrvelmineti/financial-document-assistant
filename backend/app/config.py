@@ -16,6 +16,7 @@ class Settings:
     embedding_model: str
     internal_api_key: str = ""   # when set, /api/* (except health) needs the X-Internal-Key header
     release: str = ""            # deployed git commit, recorded in answers for the audit trail
+    strict_verify: bool = True   # VERIFY_MODE=strict (default; what paid answers need) or lenient
     max_upload_mb: int = 25
     max_pages: int = 600
     top_k: int = 10
@@ -41,6 +42,9 @@ def load_settings(env=None):
     embedder = env.get("EMBEDDER", "").strip().lower() or ("gemini" if key else "hashing")
     if embedder not in {"gemini", "hashing"}:
         raise ValueError("EMBEDDER must be 'gemini' or 'hashing'.")
+    verify_mode = env.get("VERIFY_MODE", "").strip().lower() or "strict"
+    if verify_mode not in {"strict", "lenient"}:
+        raise ValueError("VERIFY_MODE must be 'strict' or 'lenient'.")
     return Settings(
         database_url=database_url(env.get("DATABASE_URL")) or f"sqlite:///{(data_dir / 'app.db').as_posix()}",
         data_dir=data_dir,
@@ -50,4 +54,5 @@ def load_settings(env=None):
         embedding_model=env.get("GEMINI_EMBEDDING_MODEL", "gemini-embedding-001").strip().removeprefix("models/"),
         internal_api_key=env.get("INTERNAL_API_KEY", "").strip(),
         release=(env.get("RELEASE") or env.get("RENDER_GIT_COMMIT") or "").strip()[:40],
+        strict_verify=verify_mode == "strict",
     )

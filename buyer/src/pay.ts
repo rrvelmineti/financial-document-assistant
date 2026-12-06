@@ -14,6 +14,7 @@ import { ExactConcordiumScheme } from "@x402/concordium/exact/client";
 import type { SchemeNetworkClient } from "@x402/core/types";
 import { wrapFetchWithPayment, x402Client } from "@x402/fetch";
 import { type RegisteredSeller, sameEndpoint } from "./registry.js";
+import { nonceViaWalletProxy, viaWalletProxy } from "./wallet.js";
 
 export interface Rules {
   network: string;
@@ -103,7 +104,11 @@ export interface PayOptions {
  */
 export function payingFetch(account: { address: string; signer: AccountSigner }, limits: Limits, lookup: SellerLookup, options: PayOptions = {}) {
   const { onOffer, onSeller, fetchImpl = fetch } = options;
-  const scheme = options.scheme ?? new ExactConcordiumScheme({ accountAddress: AccountAddress.fromBase58(account.address), signer: account.signer });
+  let scheme = options.scheme;
+  if (!scheme) {
+    const concordium = new ExactConcordiumScheme({ accountAddress: AccountAddress.fromBase58(account.address), signer: account.signer });
+    scheme = viaWalletProxy() ? nonceViaWalletProxy(concordium) : concordium;
+  }
 
   return async (endpoint: string, init?: RequestInit): Promise<Response> => {
     let refusal: PaymentRefused | null = null;

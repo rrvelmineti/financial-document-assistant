@@ -15,7 +15,9 @@ An agent that buys answers from another agent cannot tell a correct figure from 
 1. The engine retrieves passages from public US federal financial reports and asks Gemini for an answer with exact quotes.
 2. A deterministic verifier checks two things:
    - every quote appears word for word in the page it cites
-   - every figure in the answer appears in the cited text
+   - every figure in the answer appears in a cited quote (strict mode, verifier `quote-and-figure/2`). The only
+     other numbers allowed are years and units stated on the cited page and years named in the question.
+   - every citation checks out: one bad citation withholds the whole answer
 3. The outcome decides the price:
    - **Verified:** the buyer pays 0.05 CCD.
    - **Withheld (`unverified`) or `not_found`:** the buyer pays nothing.
@@ -75,6 +77,11 @@ Article 12 requires automatic logging for high-risk AI systems. This system is p
 
 Integrity comes from the append-only table and the hash chain. For retention of at least 6 months (Art. 19), see the go-live plan.
 
+## Evidence
+
+- The first full testnet run (6 December 2026): `docs/evidence/e2e-2026-12-06.md`
+- Demo questions that are stable under strict mode: `docs/DEMO-QUESTIONS.md`
+
 ## Links (fill in after the testnet run)
 
 - **Repository:** https://github.com/rrvelmineti/financial-document-assistant/tree/concordium-hackathon
@@ -94,11 +101,12 @@ Integrity comes from the append-only table and the hash chain. For retention of 
 2. **0:20–0:50, the seller.** Show the gateway root, the Agent Card with the badge, and the badge-check URL returning `badge_valid: true`. Show the `register` and `setAgentURI` transactions on CCDExplorer.
 3. **0:50–2:10, `npm run demo`.**
    - Discovery through the MCP, and every trust check passing.
-   - Question 1 (DIF net income): verified answer with page citations, charged 0.05 CCD; the settlement link and the balance drop.
-   - Question 2: the same.
-   - Question 3 (Apple revenue): not in the documents. Free, the balance is unchanged, and "our signed transaction was never submitted".
+   - Question 1 (US budget deficit FY2025): verified answer with page citations, charged 0.05 CCD; the settlement link and the balance drop.
+   - Questions 2–4 (gross costs, debt-to-GDP, consolidation entities): the same.
+   - Question 5 (Apple revenue): not in the documents. Free, the balance is unchanged, and "our signed transaction was never submitted".
+   - The questions and their three-run stability check are in `docs/DEMO-QUESTIONS.md`.
    - Optional, `npm run demo -- --negative`: a fake seller that is not in the registry and an impostor on the registered endpoint with the wrong `payTo`. Both are refused before signing, 0 signatures, balance unchanged.
-4. **2:10–2:40, accountability.** Open `/dashboard` (the latest records, charged or free, with CCDExplorer links), then one `/audit/<id>` record, and run `npm run audit:verify` (chain intact). Mention the append-only trigger.
+4. **2:10–2:40, accountability.** Open `/dashboard` (the latest records, charged or free, with CCDExplorer links), then one `/audit/<id>` record and run `npm run audit:verify` (chain intact). Mention the append-only trigger.
 5. **2:40–3:00, path to mainnet** (below).
 
 ## Path to mainnet

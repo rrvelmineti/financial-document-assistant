@@ -7,14 +7,15 @@
  *   5. prove it: on-chain balance before/after, the settlement transaction, and the audit record;
  *   6. optional negative test: two fake sellers the buyer must refuse before signing anything.
  *
- *   npm run demo                         three questions: two answerable, one not in the documents
+ *   npm run demo                         five questions: four verified, one not in the documents
  *   npm run demo -- --negative           the same, then the negative test
  *   npm run negative                     only the negative test (steps 1 to 3 run quietly to find the agent)
  *   npm run ask -- "your question"       one question
  *
  * Env: BUYER_ADDRESS + BUYER_PRIVATE_KEY (or BUYER_WALLET_FILE); optional AGENT_TOKEN_ADDRESS
  * (else the registry is searched for AGENT_QUERY, default "verifiedanswers"); MAX_PRICE_MICROCCD;
- * ENGINE_URL / FACILITATOR_URL (else derived from the gateway's host name); WARMUP_SECONDS (default 90, 0 = off).
+ * ENGINE_URL / FACILITATOR_URL (else derived from the gateway's host name); WARMUP_SECONDS (default 90, 0 = off);
+ * CCD_SUBMIT=wallet-proxy to read the nonce and balances over HTTPS instead of gRPC on port 20000.
  */
 import { createHash } from "node:crypto";
 import { decodePaymentResponseHeader } from "@x402/fetch";
@@ -22,12 +23,15 @@ import { getExplorerTxUrl } from "@x402/concordium";
 import { startFakeSeller, hijack } from "./fake-seller.js";
 import { countingSigner, knownSellers, type Limits, type Offer, PaymentRefused, payingFetch } from "./pay.js";
 import { type AgentRecord, findSellerByEndpoint, lookupAgent, mcp, type RegisteredSeller, searchAgents, TESTNET_CAIP2, verifyAgent } from "./registry.js";
-import { balance, buyerAccount, ccd, grpcClient } from "./wallet.js";
+import { balanceReader, buyerAccount, ccd } from "./wallet.js";
 import { servicesToWake, wakeServices, warmupTimeoutMs } from "./warmup.js";
 
+// Stable under the strict verifier: four verified, one not in the documents (docs/DEMO-QUESTIONS.md).
 const DEMO_QUESTIONS = [
-  "What was the Deposit Insurance Fund's net income for 2024?",
   "What was the U.S. government's budget deficit for fiscal year 2025?",
+  "What were the U.S. government's gross costs in FY 2025?",
+  "What was the debt-to-GDP ratio at the end of FY 2025?",
+  "How many federal consolidation entities provided financial information for the FY 2025 Financial Report?",
   "What was Apple's total revenue in fiscal year 2025?",
 ];
 
@@ -114,7 +118,7 @@ async function trustSeller(given: boolean, candidates: Array<{ tokenAddress: str
 
 async function main() {
   const account = buyerAccount();
-  const grpc = grpcClient(network);
+  const balance = balanceReader(network);
   const limits: Limits = { network, asset: "CCD", maxAmount };
 
   if (negativeOnly) {
@@ -122,7 +126,7 @@ async function main() {
     if (candidates[0].agent.agent_uri && warmupMs) await wake(candidates[0].agent.agent_uri);
     const seller = await trustSeller(given, candidates);
     if (!seller.report.ok) throw new Error(`Agent ${seller.agent.token_id} failed the trust checks; the negative test needs a trusted agent.`);
-    return void (await negativeTest(account, grpc, limits, seller, 6));
+    return void (await negativeTest(account, balance, limits, seller, 6));
   }
 
   step(1, "Discover the seller in the Concordium Agent Registry (CIS-8004, via the hosted MCP)");
@@ -160,13 +164,13 @@ async function main() {
   await wake(report.endpoint!); // the paid endpoint's services, in case they differ from the card's host
 
   step(4, `Ask, paying only for verified answers (buyer ${account.address})`);
-  const start = await balance(grpc, account.address);
+  const start = await balance(account.address);
   console.log(`   balance: ${ccd(start)}`);
 
   let paid = 0n;
   for (const question of questions) {
     console.log(`\n   ${bold("Q:")} ${question}`);
-    const before = await balance(grpc, account.address);
+    const before = await balance(account.address);
     const res = await pay(report.endpoint!, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ question }) }).catch((error) => {
       if (!(error instanceof PaymentRefused)) throw error;
       console.log(red(`   ${error.message}`));
@@ -179,7 +183,7 @@ async function main() {
       continue;
     }
     const receipt = res.headers.get("payment-response") ? decodePaymentResponseHeader(res.headers.get("payment-response")!) : null;
-    const after = await balance(grpc, account.address);
+    const after = await balance(account.address);
 
     if (body.answer && body.status === "answered") console.log(`   ${bold("A:")} ${body.answer}`);
     else console.log(`   ${bold("A:")} ${body.status === "unverified" ? "(withheld)" : body.answer ?? "(none)"} ${dim(body.reason ?? "")}`);
@@ -201,11 +205,11 @@ async function main() {
   }
 
   step(5, "Summary");
-  const end = await balance(grpc, account.address);
+  const end = await balance(account.address);
   console.log(`   asked ${questions.length}, paid for verified answers: ${ccd(paid)}; balance ${ccd(start)} → ${ccd(end)}`);
   console.log(dim("   Fees were sponsored by the seller's facilitator: the buyer spends only the price of verified answers."));
 
-  if (negative) await negativeTest(account, grpc, limits, seller, 6);
+  if (negative) await negativeTest(account, balance, limits, seller, 6);
 }
 
 /**
@@ -216,7 +220,7 @@ async function main() {
  *      (simulated: the buyer's request for that URL is routed to a local fake, as a hijacked DNS entry or a
  *      compromised proxy would do). The registry lookup and trust checks are real and live.
  */
-async function negativeTest(account: ReturnType<typeof buyerAccount>, grpc: ReturnType<typeof grpcClient>, limits: Limits, seller: RegisteredSeller, n: number) {
+async function negativeTest(account: ReturnType<typeof buyerAccount>, balance: ReturnType<typeof balanceReader>, limits: Limits, seller: RegisteredSeller, n: number) {
   step(n, "Negative test: two sellers the buyer must refuse before signing anything");
   const signer = countingSigner(account.signer);
   const buyer = { address: account.address, signer };
@@ -229,7 +233,7 @@ async function negativeTest(account: ReturnType<typeof buyerAccount>, grpc: Retu
       onSearch: (u, found, sameOrigin) => console.log(dim(`   registry: search_agents("${new URL(u).hostname}") → ${found} active agent(s), ${sameOrigin} with a card at ${new URL(u).origin}`)),
     });
 
-  const start = await balance(grpc, account.address);
+  const start = await balance(account.address);
   console.log(`   buyer balance: ${ccd(start)}`);
 
   const fakeA = await startFakeSeller({ payTo: IMPOSTOR, network });
@@ -258,7 +262,7 @@ async function negativeTest(account: ReturnType<typeof buyerAccount>, grpc: Retu
     await Promise.all([fakeA.close(), fakeB.close()]);
   }
 
-  const end = await balance(grpc, account.address);
+  const end = await balance(account.address);
   const received = fakeA.payments() + fakeB.payments();
   const unchanged = start !== null && end === start;
   console.log(`\n   signatures made with the buyer's key: ${signer.signatures()}; signed payments received by the fake sellers: ${received}`);
