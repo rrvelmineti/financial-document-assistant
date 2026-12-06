@@ -1,0 +1,272 @@
+# Architecture (current state)
+
+This describes the repository as it is at commit `98f4cde` (the merge of PR 1), not as intended. Where
+the README or other docs disagree with the code, this file follows the code and says so. Section 9
+lists everything that looks broken or untested.
+
+## 1. Overview
+
+An analyst uploads financial reports (PDF, TXT or MD). The app splits each one into page-bounded
+passages, embeds them and indexes them in FAISS. A question retrieves the top passages, and Gemini answers
+from them only, returning JSON with exact quotes. Code then checks every quote and every figure
+against the retrieved text before the answer is shown. Answers that fail the check are withheld, and
+"not found" is reported honestly. Every question and outcome is logged for a human review queue and a usage report.
+
+```
+backend/app/        FastAPI app: config, document reading, embeddings, Gemini client, store, answer + verifier
+backend/tests/      unittest suite (offline; fake Gemini opener; optional PostgreSQL via TEST_DATABASE_URL)
+frontend/src/       React 19 + TypeScript single-page app (Vite), served by FastAPI from frontend/dist
+evaluation/         25-question evaluation, go-live gate, committed results
+documents/          the three public U.S. government reports used for evaluation (410 pages)
+docs/               problem statement, user stories, risk note, UAT, implementation playbook, this file
+.github/workflows/  CI (backend on PostgreSQL and Windows, offline eval, frontend test + build)
+```
+
+## 2. Components
+
+| File | Responsibility |
+| --- | --- |
+| `backend/app/config.py` | `Settings` from environment variables: `DATABASE_URL` (default SQLite at `DATA_DIR/app.db`), `DATA_DIR` (default `./data`), `GEMINI_API_KEY`, `GEMINI_MODEL`, `EMBEDDER` (`gemini` or `hashing`; **default `gemini` if a key is set, else `hashing`**), `GEMINI_EMBEDDING_MODEL` (default `gemini-embedding-001`). `max_upload_mb=25`, `max_pages=600` and `top_k=10` are hard-coded dataclass defaults and can't be set from the environment. `ai_enabled` needs both key and model. |
+| `backend/app/documents.py` | `read_pages`: PDFs through pypdf (rejects non-`%PDF` bytes, encrypted files, more than `max_pages`, unreadable files), and `.txt`/`.md` as one UTF-8 page. Rejects files with no text at all (scanned PDFs). `clean` normalises NBSP, curly apostrophes, dashes and whitespace. `chunk_pages` splits each page on line breaks into passages of about 1,000 characters with 200 characters of overlap, **never crossing a page**. `page_context` finds a units note such as `(Dollars in Thousands)` and a year-column line such as `2024 2023` anywhere on the page and stores whichever parts a passage lacks in `Chunk.context`. That context goes to the model and the UI but is **not embedded**. |
+| `backend/app/embeddings.py` | `HashingEmbedder` (`hashing-v1`, 2,048 dims): signed CRC32 hashing of lowercase words and word pairs, log-scaled and L2-normalised. Lexical and offline. `GeminiEmbedder` (`gemini:<model>:768`): batches of 100, task types `RETRIEVAL_DOCUMENT` and `RETRIEVAL_QUERY`, L2-normalised. `make_embedder` picks one from settings. |
+| `backend/app/gemini.py` | Minimal REST client on `urllib` with an injectable `opener` (tests use a fake one). `generate_json`: temperature 0, `responseMimeType: application/json`, requires `finishReason == "STOP"`, drops `thought` parts, parses JSON. `embed`: `batchEmbedContents` and checks the count and size of the vectors. Every failure raises `AIError` with a user-safe message. Responses are capped at 5 MB. |
+| `backend/app/store.py` | SQLAlchemy Core tables (see section 3) plus an in-memory FAISS `IndexIDMap(IndexFlatIP)` keyed by chunk id. At start-up it rebuilds FAISS from stored vectors **made by the current embedder only**. `add_document` dedupes by SHA-256, re-indexes a duplicate if it was embedded by a different embedder, embeds, then inserts rows and vectors under a lock. `search` returns the top-k passages with filename, page, context and score. With a `document_ids` filter it fetches `k*8` candidates, then filters. It also holds `log_question`, `review_queue`, `record_review`, `usage_report` and `stats`. |
+| `backend/app/answer.py` | `build_prompt`, `verify` (the verifier, section 5) and `answer_question` (the orchestration, section 4). |
+| `backend/app/main.py` | `create_app(settings=None, opener=None)` FastAPI factory, the endpoints (section 6), and the built SPA served from `frontend/dist` (`/assets` static mount plus a catch-all GET returning `index.html`). |
+| `frontend/src/App.tsx` | Layout, question form, example questions and the list of exchanges (newest first). Sends `document_ids` only when some documents are unticked. |
+| `frontend/src/components/DocumentPanel.tsx` | Upload (button or drag-and-drop, several files sequentially), document list with include/exclude ticks, remove with a confirm dialog, and an engine line built from `/api/health`. |
+| `frontend/src/components/AnswerView.tsx` | Verdict label per status. For `answered`: one evidence slip per passage (`groupByPassage`) with all its quotes highlighted. For `unverified`, `error` and `no_ai`: the reason and the top 3 retrieved passages. |
+| `frontend/src/highlight.ts` | Finds quotes in a passage using the same normalisation as the server (case, curly quotes, NBSP, all whitespace ignored), maps the matches back to original offsets and merges overlapping ranges. |
+| `frontend/src/api.ts`, `types.ts` | Fetch wrapper (turns FastAPI `detail` into an `Error`) and response types. |
+| `evaluation/run_eval.py` | Indexes `documents/*.pdf` into a throwaway SQLite store, asks the 25 questions in `questions.json`, grades them and writes `results/<retrieval|answers>-<embedder>.{json,md}`. |
+| `evaluation/go_live.py` + `go_live_criteria.json` | Compares an evaluation summary with the agreed criteria and writes `results/go-live.md`. Exit codes: 0 GO, 1 NO-GO, 2 NOT READY. |
+
+## 3. Data model
+
+Created with `metadata.create_all`. **There are no migrations.**
+
+| Table | Columns (key ones) |
+| --- | --- |
+| `documents` | `id`, `filename`, `sha256` (unique, never returned by the API), `size_bytes`, `pages`, `chunks`, `embedder`, `uploaded_at` |
+| `chunks` | `id` (also the FAISS id), `document_id` (FK, cascade), `page`, `ordinal`, `text`, `context`, `embedding` (float32 bytes) |
+| `questions` | `id`, `asked_at`, `question`, `status`, `answer`, `citations` (JSON), `model`, `latency_ms` |
+| `reviews` | `id`, `question_id` (FK, unique: one current review per question), `decision`, `reviewer`, `note`, `reviewed_at` |
+
+PostgreSQL (`postgresql+psycopg://…`, see `docker-compose.yml`) or SQLite (the default, with `PRAGMA foreign_keys = ON`).
+FAISS lives only in memory and is rebuilt from `chunks` on every start, without re-embedding.
+
+## 4. How an answer is made
+
+**Upload** (`POST /api/documents`): read up to 25 MB → `read_pages` → `chunk_pages` (+ `page_context`)
+→ `embed_documents(text only)` → insert `documents` + `chunks` → add vectors to FAISS.
+
+**Ask** (`POST /api/ask` → `answer_question`):
+
+```
+question ─> embed_query ─> FAISS top_k=10 (optionally filtered by document_ids)
+   │
+   ├─ no passages ────────────────> not_found  ("No documents have been uploaded yet." if none exist)
+   ├─ no key/model (ai disabled) ─> no_ai      (the passages, no generated answer)
+   └─ build_prompt: [P1..P10] (filename, page) + "[Stated elsewhere on this page: …]" + text + question
+          │
+          ├─ Gemini fails (AIError) ─> error   (reason + passages)
+          └─ JSON {found, answer, citations:[{passage:"P3", quote:"…"}]}
+                 │
+                 verify(...) ─> answered | not_found | unverified
+   │
+   └─ response = verify result + "passages" (all retrieved) + latency_ms; logged in `questions`
+```
+
+If embedding the *question* fails (Gemini embedder), `/api/ask` returns HTTP 502 and the question is not logged.
+
+| Status | When | UI label |
+| --- | --- | --- |
+| `answered` | Passed every verifier rule | "Checked against the source" |
+| `not_found` | Model returned `found: false`, or nothing was retrieved | "Not in these documents" |
+| `unverified` | Model answered but the evidence failed a rule; `answer` is `null` and `reason` says why | "Answer withheld" |
+| `no_ai` | No Gemini key/model configured | "Relevant passages" |
+| `error` | Gemini could not be reached or returned unusable output | "Could not answer" |
+
+The README's outcome table lists only the first four. `error` is real and is logged.
+
+## 5. Verifier rules (`backend/app/answer.py`, `verify`)
+
+`normalise(text)` folds curly single and double quotes to straight ones, removes **all** whitespace and
+lowercases. This tolerates PDF extraction artefacts like "de creased" and "b illion".
+
+Applied in order:
+
+1. If the model output is not a dict with a boolean `found`, the result is `unverified` ("not in the expected format").
+2. If `found` is `false`, the result is `not_found` with the answer "Not found in these documents."
+3. Each citation is checked:
+   - `passage` (brackets and spaces stripped) must be one of the retrieved labels `P1…Pn`, and `quote`
+     must be a string of **at least 8 characters after normalising**. Otherwise it is rejected as "a citation
+     pointed at no retrieved passage".
+   - `normalise(quote)` must be a substring of `normalise(passage.text)`. The page `context` doesn't count.
+     Otherwise it is rejected as "a quote was not found word for word on <file> page <n>".
+   - Non-dict citations are skipped silently.
+   - Rejected citations are returned in `rejected_citations`. **The answer can still pass if at least one
+     citation is valid.**
+4. If the answer is empty, the result is `unverified`.
+5. If no citation is valid, the result is `unverified`.
+6. Number check: every number in the answer matching `\d[\d,]*(?:\.\d+)?`, with commas removed, must
+   appear among the numbers in the **whole text of the cited passages** (not just the quotes) or in the
+   **question**. Single-digit numbers are exempt. Otherwise the result is `unverified`, and the reason lists the figures.
+   A consequence is that calculated, rounded or converted figures are withheld by design.
+7. Otherwise the result is `answered`, with the trimmed answer and the valid citations (each carries chunk id,
+   document, page, quote, full passage and context).
+
+The prompt also tells the model to copy numbers exactly, not to calculate, to use the context note for units
+and years but quote only the passage text, and to keep answers to 1–3 sentences. Those instructions are
+requests to the model. Only rules 1–7 are enforced.
+
+## 6. HTTP endpoints (`backend/app/main.py`)
+
+| Method and path | Request | Response | Errors |
+| --- | --- | --- | --- |
+| `GET /api/health` | – | `ok`, `ai_enabled`, `documents`, `passages_indexed`, `questions_logged`, `embedder`, `database` | – |
+| `GET /api/documents` | – | list of documents (no `sha256`) | – |
+| `POST /api/documents` | multipart `file` | 201 `{document, created}` (`created: false` for a duplicate) | 413 over 25 MB, 400 unreadable or unsupported file, 502 embedding failed |
+| `DELETE /api/documents/{id}` | – | 204 | 404 |
+| `POST /api/ask` | `{question: 3–1000 chars, document_ids?: int[] \| null}` | result from section 4 + `passages` + `latency_ms` | 422 validation, 502 question embedding failed |
+| `GET /api/review-queue?limit=50` | `limit` clamped to 1–500 | unreviewed `unverified`/`not_found` questions, oldest first | – |
+| `POST /api/reviews/{question_id}` | `{decision, reviewer: 1–100 chars, note?: ≤2000}`; decision ∈ `confirmed_gap`, `answer_found`, `retrieval_miss`, `document_missing`, `other` | 201 the review (a later review replaces the earlier one) | 422 bad decision or reviewer, 404 no such question |
+| `GET /api/usage` | – | `questions`, first and last timestamps, `by_status`, `answered_share`, `withheld_share`, `not_found_share`, `median_latency_ms`, `needs_review`, `reviewed`, `awaiting_review`, `review_decisions` | – |
+| `GET /assets/*`, `GET /{path}` | – | built frontend (only if `frontend/dist` exists) | – |
+
+There is no authentication. The problem statement treats the app as a single-user tool.
+
+## 7. How to run
+
+Python 3.10+ and Node 20+ (CI uses Node 22).
+
+```bash
+python -m pip install -r backend/requirements-dev.txt
+```
+
+```bash
+cd frontend && npm install && npm run build && cd ..
+```
+
+```bash
+uvicorn app.main:create_app --factory --app-dir backend
+```
+
+Open http://localhost:8000. Settings come from the environment (`.env.example` lists them; the app does
+not load `.env` itself). Without `GEMINI_API_KEY` + `GEMINI_MODEL` the app runs offline: hashing
+search and `no_ai` results.
+
+- PostgreSQL: run `docker compose up -d`, then `DATABASE_URL=postgresql+psycopg://fda:fda@localhost:5432/fda`.
+- Frontend dev server: `npm run dev` in `frontend/` (port 5173, proxies `/api` to port 8000).
+- Tests: `cd backend && python -m unittest discover -s tests -t . -v`, then `cd frontend && npm test`.
+  Set `TEST_DATABASE_URL` to run the backend tests on PostgreSQL. The tests drop their tables first.
+- Offline evaluation (retrieval only): `python evaluation/run_eval.py`. Full evaluation:
+  `python evaluation/run_eval.py --answers` (needs a key; `--embedder hashing` keeps retrieval offline;
+  `--delay` spaces out requests).
+- Go-live gate: `python evaluation/go_live.py [--results <file>]`. It defaults to
+  `evaluation/results/answers-gemini.json`.
+
+## 8. What is tested
+
+Measured on this branch: **33 backend tests pass** (Python 3.13, SQLite) and **6 frontend tests pass**. `npm run build` succeeds.
+
+**`backend/tests/test_app.py` (27 tests, through `TestClient` with the hashing embedder and a fake Gemini opener)**
+
+| Area | Tests cover |
+| --- | --- |
+| Upload and documents (8) | page/passage counts and no `sha256` in the response; the same bytes stored once; fake PDF, `.docx` and non-UTF-8 `.txt` rejected with 400 and a message; delete removes passages from the index and a second delete gives 404; FAISS rebuilt from the DB on restart; chunks never cross pages, stay ≤1,100 chars and overlap; units and year columns reach every passage's `context` and the prompt; PDF page limit (via `read_pages` directly) |
+| Retrieval (2) | the hashing embedder ranks the right page first for 3 questions on the synthetic report; vectors are unit length |
+| Answer and verifier (11) | verified answer with page and quote; invented quote withheld; split-word quote accepted; invented figure withheld and named; numbers from the question allowed; honest `not_found`; citation to `P9` rejected; prompt contains the question and only retrieved passages; `no_ai` without a key; question logged; malformed model output never `answered` |
+| Review and usage (6) | queue lists only `not_found` and `unverified`; a reviewed question leaves the queue; the latest review wins; bad decision, missing question or empty reviewer rejected; usage counts and shares; empty usage report |
+
+**`backend/tests/test_go_live.py` (6 tests):** GO on a good summary; NO-GO on one invented answer or on low
+accuracy; a failing non-blocking check doesn't block; a retrieval-only run is NOT READY; the committed
+`retrieval-hashing.json` produces NOT READY and the text "16 of 20 (80%)".
+
+**`frontend/src/highlight.test.ts` (6 tests):** highlight a quote; ignore line breaks, extra spaces and case;
+split words and spaced-out letters; curly apostrophes; several quotes with overlaps merged; no match leaves the passage unmarked.
+
+**CI (`.github/workflows/ci.yml`):** backend tests on PostgreSQL 17 with Python 3.10 and 3.12
+(`-X dev -W error::ResourceWarning`), on Windows with SQLite and Python 3.12, then the offline eval (3.12 only, after the tests,
+output not checked), and frontend `npm ci`, `npm test` and `npm run build`. No live Gemini call runs anywhere in CI.
+
+**Evaluation results committed in `evaluation/results/`:**
+
+| Run | Retrieval | Answers | Citations | Unanswerable declined | False answers | Gate |
+| --- | --- | --- | --- | --- | --- | --- |
+| `retrieval-hashing` (2026-11-05, **top_k 6**) | 16/20 | – | – | – | – | NOT READY |
+| `answers-hashing` (2026-11-07, top_k 10, `gemini-3.5-flash-lite` answers, hashing retrieval) | 17/20 | 14/20 | 15/20 | 4/5 | 0 | **NO-GO** (`go-live.md`) |
+
+Gemini-embedding retrieval has never been measured.
+
+## 9. Known issues: broken or untested
+
+Items marked **confirmed** were reproduced on this branch with a scratch copy of the repo. The others come from reading the code.
+
+### Looks broken or inconsistent
+
+1. **Switching embedder silently hides every document (confirmed).** `Store._load_index`
+   (`backend/app/store.py:80-88`) loads only vectors from the current embedder. Setting `GEMINI_API_KEY` alone
+   changes the default embedder from `hashing` to `gemini` (`config.py:30`). After that, existing documents
+   still appear in `/api/documents`, but `passages_indexed` is 0 and every question returns `not_found` with no
+   reason. The only fix is to delete and re-upload each document. Nothing tells the user.
+2. **`awaiting_review` can go negative (confirmed: -1).** `POST /api/reviews/{id}` accepts any question,
+   including `answered` and `no_ai` ones (`store.py:176-186`). `usage_report` computes
+   `awaiting_review = needs_review − all reviews` (`store.py:212`), so reviews of other questions are subtracted too.
+3. **Unknown API paths return the web page (confirmed).** When `frontend/dist` exists, the catch-all
+   `GET /{path:path}` (`main.py:105-107`) answers `GET /api/does-not-exist` with 200 `text/html`
+   instead of 404.
+4. **Re-running the offline evaluation breaks a test (confirmed).** `test_go_live.py:47` asserts "16 of 20" from
+   the committed `retrieval-hashing.json`, which was produced with top_k 6. With today's top_k 10,
+   `python evaluation/run_eval.py` rewrites that file with **17 of 20**, and the test then fails. CI passes only
+   because it runs the eval after the tests.
+5. **Stale and contradictory docs and artifacts.**
+   - The README says "top 6 passages" and reports 16/20 retrieval. The code uses top_k 10 (`config.py:19`).
+   - The README "How an answer is made" table omits the `error` status. The `questions.status` comment (`store.py:42`) also omits it.
+   - `go_live.py` defaults to `results/answers-gemini.json` (`go_live.py:18`), which doesn't exist. Running
+     `python evaluation/go_live.py` as the README says would overwrite the committed **NO-GO** `go-live.md` with NOT READY.
+     The README never mentions the NO-GO result.
+   - The commit message of `f393941` says "14 of 18 answered correctly", but the committed summary says 14 of 20.
+   - The committed Gemini run includes 3 HTTP 503 errors (A09, A12, U04) graded as failures. `run_eval.py`
+     has no retry, so the NO-GO is partly caused by Gemini outages rather than by the assistant's answers.
+   - `docs/uat.md` case 17 still says "Not yet run". The user-stories review log is empty, although the
+     README says edits are recorded there. The README screenshot's model reply is simulated (the README says so).
+6. **Verifier gaps (all confirmed with direct `verify` calls).**
+   - A year that appears only in the page `context` (for example "2024" from the year-column line) is not
+     allowed in the answer, so a correctly read table figure *with its year* is withheld
+     (`answer.py:84`), even though the prompt asks the model to use that context.
+   - The number check reads the whole cited passage, not the quote. A figure from a different line of the same passage passes.
+   - One valid citation is enough. Other citations can be fabricated and the answer is still `answered`.
+     `rejected_citations` is returned but the UI never shows it.
+   - A quote shorter than 8 characters gets the misleading reason "pointed at no retrieved passage" (`answer.py:71-72`).
+   - Numbers written as words ("three billion") and single-digit numbers are not checked.
+7. **The document filter can under-fetch (from reading the code; not reproduced).** With `document_ids`, `search`
+   takes only the top `k*8` = 80 hits before filtering (`store.py:139`). If the selected documents' passages rank lower,
+   fewer than 10 passages come back, or none, and the result is a `not_found` with no reason. Also, `document_ids: []`
+   means *all* documents, not none.
+8. **`error` outcomes are invisible to reviewers.** They are logged but not in `NEEDS_REVIEW` (`store.py:59`), and
+   the usage report has no error share.
+9. **Concurrency.** The duplicate check in `add_document` runs outside the lock (`store.py:93-99`), so two
+   simultaneous uploads of the same file hit the unique constraint and return a 500. FAISS `search` runs without
+   the lock while uploads and deletes modify the index.
+10. **No schema migrations.** A database created before a column was added (for example `chunks.context`) fails at runtime.
+11. **A test that checks nothing.** `test_app.py:107` asserts `"Page context"` is not in the passage text, a string
+    the code no longer produces. It doesn't check that the context is kept out of the embedded text.
+12. Minor: the frontend hard-codes "up to 25 MB" (`DocumentPanel.tsx:75`) instead of reading the server limit.
+    `index.html` loads Google Fonts, an external request at every page load. `median_latency_ms` is the upper median
+    for an even count. Upload limit, page limit and top_k can't be set from the environment.
+
+### Untested
+
+- `gemini.py`: HTTP errors, non-`STOP` finish, invalid JSON, `thought` parts, oversize responses and `embed`.
+  Also `GeminiEmbedder` batching and normalisation, and `make_embedder` with `EMBEDDER=gemini` but no key.
+- The `error` status path in `answer_question`, and the 502 from `/api/ask` and `/api/documents`.
+- The 413 upload limit. Password-protected PDFs. PDFs with no text layer. Successful `.txt`/`.md` uploads.
+  The page limit through the endpoint.
+- `document_ids` filtering (US-2 "I can leave documents out of the search"). Re-indexing a duplicate after an
+  embedder change. `load_settings` validation and defaults.
+- Static and SPA serving from `frontend/dist`.
+- Frontend: only `highlight.ts` is tested. `App`, `AnswerView` (including `groupByPassage`, UAT case 8),
+  `DocumentPanel` and `api.ts` have no tests, and there is no end-to-end or browser test.
+- `run_eval.py` grading and summarising: CI runs it but checks none of its output.
+- Any live Gemini run (by design). The full evaluation has been run once, against hashing retrieval.
