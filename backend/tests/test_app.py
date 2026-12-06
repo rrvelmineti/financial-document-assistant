@@ -1,19 +1,27 @@
 """Offline tests: no test calls a live AI service. Set TEST_DATABASE_URL to run them on PostgreSQL."""
 import hashlib
+import io
+import json
 import os
+import socket
 import tempfile
 import unittest
+import urllib.error
 from dataclasses import replace
+from pathlib import Path
+from unittest import mock
 
 from fastapi.testclient import TestClient
 from sqlalchemy import create_engine, text
 
-from app.answer import NOT_FOUND, VERIFIER_VERSION, verify
+from app import gemini
+from app import main as main_module
+from app.answer import LENIENT_VERIFIER_VERSION, NOT_FOUND, VERIFIER_VERSION, build_prompt, verify
 from app.config import load_settings
-from app.answer import build_prompt
 from app.documents import DocumentError, Page, chunk_pages, page_context, read_pages
 from app.embeddings import HashingEmbedder
 from app.main import create_app
+from app.store import Store
 from tests.fixtures import report_pdf, fake_gemini
 
 NET_INCOME = {"found": True, "answer": "Net income was 3,260 thousand dollars.",
@@ -153,7 +161,7 @@ class AnswerTests(AppTestCase):
         passage = [{"chunk_id": 1, "document_id": 1, "filename": "t.pdf", "page": 9,
                     "text": "The budget deficit de creased by $41.4 b illion (2.3 percent) to $1.8 trillion"}]
         raw = {"found": True, "answer": "The deficit decreased by $41.4 billion to $1.8 trillion.",
-               "citations": [{"passage": "P1", "quote": "The budget deficit decreased by $41.4 billion"}]}
+               "citations": [{"passage": "P1", "quote": "The budget deficit decreased by $41.4 billion (2.3 percent) to $1.8 trillion"}]}
         self.assertEqual(verify(raw, passage, "m")["status"], "answered")
 
     def test_invented_figure_is_rejected(self):
@@ -296,6 +304,254 @@ class ReviewAndUsageTests(AppTestCase):
         self.client_with()
         u = self.client.get("/api/usage").json()
         self.assertEqual((u["questions"], u["answered_share"], u["median_latency_ms"]), (0, None, None))
+
+
+def passage(text, context="", page=3):
+    return {"chunk_id": page, "document_id": 1, "filename": "r.pdf", "page": page, "text": text, "context": context}
+
+
+STATEMENT = passage("Statement of Income\nInterest income: 21,870\nProvision for credit losses: 1,940\nNet income: 3,260",
+                    context="(Dollars in Thousands); columns: 2024 2023")
+
+
+def answer(text, *quotes):
+    return {"found": True, "answer": text, "citations": [{"passage": "P1", "quote": q} for q in quotes]}
+
+
+class StrictVerifierTests(unittest.TestCase):
+    """Paid answers: every citation valid, and every figure in a cited quote (years and units may come from
+    the cited page's context, years from the question)."""
+
+    def test_one_bad_citation_withholds_the_answer(self):
+        raw = answer("Net income was 3,260 thousand.", "Net income: 3,260", "Net income hit a record high")
+        strict = verify(raw, [STATEMENT], "m")
+        self.assertEqual((strict["status"], strict["answer"]), ("unverified", None))
+        self.assertIn("Every citation must check out", strict["reason"])
+        self.assertEqual(verify(raw, [STATEMENT], "m", strict=False)["status"], "answered")    # the old rule
+
+    def test_a_malformed_citation_also_withholds_it(self):
+        raw = {**answer("Net income was 3,260 thousand.", "Net income: 3,260")}
+        raw["citations"].append("P1")
+        self.assertEqual(verify(raw, [STATEMENT], "m")["status"], "unverified")
+
+    def test_a_figure_elsewhere_in_the_passage_but_not_in_a_quote_is_withheld(self):
+        raw = answer("Net income was 3,260 thousand and interest income 21,870 thousand.", "Net income: 3,260")
+        strict = verify(raw, [STATEMENT], "m")
+        self.assertEqual(strict["status"], "unverified")
+        self.assertIn("not in the cited quotes: 21870", strict["reason"])
+        self.assertEqual(verify(raw, [STATEMENT], "m", strict=False)["status"], "answered")
+
+    def test_figures_in_the_quotes_pass(self):
+        raw = answer("Net income was 3,260 thousand and interest income 21,870 thousand.",
+                     "Net income: 3,260", "Interest income: 21,870")
+        self.assertEqual(verify(raw, [STATEMENT], "m")["status"], "answered")
+
+    def test_years_from_the_cited_page_context_are_allowed(self):
+        raw = answer("In 2024, net income was 3,260 thousand (dollars in thousands).", "Net income: 3,260")
+        self.assertEqual(verify(raw, [STATEMENT], "m")["status"], "answered")
+        other = verify(answer("In 2022, net income was 3,260 thousand.", "Net income: 3,260"), [STATEMENT], "m")
+        self.assertEqual(other["status"], "unverified")
+        self.assertIn("2022", other["reason"])
+
+    def test_context_of_an_uncited_passage_does_not_count(self):
+        uncited = passage("Unrelated text on another page.", context="columns: 2022 2021", page=7)
+        raw = answer("In 2022, net income was 3,260 thousand.", "Net income: 3,260")
+        self.assertEqual(verify(raw, [STATEMENT, uncited], "m")["status"], "unverified")
+
+    def test_only_years_may_come_from_the_question(self):
+        raw = answer("Net income was 9,999 thousand.", "Net income: 3,260")
+        self.assertEqual(verify(raw, [STATEMENT], "m", "Was net income 9,999 thousand?")["status"], "unverified")
+        raw = answer("In 2025, net income was 3,260 thousand.", "Net income: 3,260")
+        self.assertEqual(verify(raw, [STATEMENT], "m", "What was net income in 2025?")["status"], "answered")
+
+    def test_single_digits_are_checked_too(self):
+        members = passage("Membership reached 41,250 members across 9 branches.")
+        self.assertEqual(verify(answer("41,250 members across 8 branches.", "Membership reached 41,250 members"),
+                                [members], "m")["status"], "unverified")
+        self.assertEqual(verify(answer("41,250 members across 9 branches.", "41,250 members across 9 branches"),
+                                [members], "m")["status"], "answered")
+
+    def test_a_thousands_group_split_by_the_pdf_still_matches(self):
+        split = passage("Net Income (Loss) 15, 259,556 (9,378,885)")
+        raw = answer("Net income was $15,259,556 thousand.", "Net Income (Loss) 15, 259,556")
+        self.assertEqual(verify(raw, [split], "m")["status"], "answered")
+
+    def test_a_too_short_quote_gets_an_accurate_reason(self):
+        r = verify(answer("Net income was 3,260 thousand.", "3,260"), [STATEMENT], "m")
+        self.assertEqual(r["status"], "unverified")
+        self.assertEqual(r["rejected_citations"], ["a quote on r.pdf page 3 was missing or too short to check"])
+
+    def test_verify_mode_setting(self):
+        self.assertTrue(load_settings({}).strict_verify)
+        self.assertFalse(load_settings({"VERIFY_MODE": "lenient"}).strict_verify)
+        with self.assertRaises(ValueError):
+            load_settings({"VERIFY_MODE": "loose"})
+
+
+class VerifierVersionTests(AppTestCase):
+    def test_lenient_mode_reports_the_old_verifier(self):
+        self.settings = replace(self.settings, strict_verify=False)
+        self.client_with(NET_INCOME)
+        self.upload()
+        r = self.client.post("/api/ask", json={"question": "What was net income?"}).json()
+        self.assertEqual((r["status"], r["verifier_version"]), ("answered", LENIENT_VERIFIER_VERSION))
+
+
+def http_error(code, retry_after=None):
+    headers = {"Retry-After": retry_after} if retry_after else {}
+    return urllib.error.HTTPError("https://gemini", code, "error", headers, io.BytesIO(b"{}"))
+
+
+def scripted_opener(*steps):
+    """Each step is an exception to raise or a dict to return as Gemini's generateContent JSON body."""
+    queue, calls = list(steps), []
+
+    class Response(io.BytesIO):
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *a):
+            return False
+
+    def opener(request, timeout):
+        calls.append(timeout)
+        step = queue.pop(0)
+        if isinstance(step, BaseException):
+            raise step
+        body = {"candidates": [{"finishReason": "STOP", "content": {"parts": [{"text": json.dumps(step)}]}}]}
+        return Response(json.dumps(body).encode())
+    opener.calls = calls
+    return opener
+
+
+class GeminiRetryTests(unittest.TestCase):
+    """One retry with backoff on 429, 5xx and timeouts; nothing else is retried."""
+
+    def setUp(self):
+        patcher = mock.patch.object(gemini, "sleep")
+        self.sleep = patcher.start()
+        self.addCleanup(patcher.stop)
+
+    def generate(self, opener):
+        return gemini.generate_json("prompt", "key", "model", opener)
+
+    def test_a_transient_failure_is_retried_once(self):
+        for failure in (http_error(429), http_error(500), http_error(503),
+                        urllib.error.URLError(socket.timeout("timed out")), TimeoutError("read timed out")):
+            with self.subTest(failure=failure):
+                self.sleep.reset_mock()
+                opener = scripted_opener(failure, {"found": False})
+                self.assertEqual(self.generate(opener), {"found": False})
+                self.assertEqual(len(opener.calls), 2)
+                self.sleep.assert_called_once()
+                self.assertGreater(self.sleep.call_args.args[0], 0)
+
+    def test_only_one_retry(self):
+        opener = scripted_opener(http_error(503), http_error(503), {"found": False})
+        with self.assertRaisesRegex(gemini.AIError, "HTTP 503"):
+            self.generate(opener)
+        self.assertEqual(len(opener.calls), 2)
+
+    def test_client_errors_are_not_retried(self):
+        for failure in (http_error(400), http_error(403), http_error(404),
+                        urllib.error.URLError(ConnectionRefusedError())):
+            with self.subTest(failure=failure):
+                opener = scripted_opener(failure, {"found": False})
+                with self.assertRaises(gemini.AIError):
+                    self.generate(opener)
+                self.assertEqual(len(opener.calls), 1)
+        self.sleep.assert_not_called()
+
+    def test_retry_after_is_followed_up_to_a_cap(self):
+        self.generate(scripted_opener(http_error(429, "2"), {"found": False}))
+        self.assertEqual(self.sleep.call_args.args[0], 2.0)
+        self.generate(scripted_opener(http_error(429, "120"), {"found": False}))
+        self.assertEqual(self.sleep.call_args.args[0], gemini.MAX_BACKOFF_S)
+
+    def test_two_tries_fit_inside_the_gateway_timeout(self):
+        opener = scripted_opener(http_error(503), {"found": False})
+        self.generate(opener)
+        self.assertLess(sum(opener.calls) + gemini.MAX_BACKOFF_S, 90)
+
+    def test_a_503_from_gemini_still_reaches_the_answer(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            settings = load_settings({"DATA_DIR": tmp, "GEMINI_API_KEY": "k", "GEMINI_MODEL": "m", "EMBEDDER": "hashing"})
+            client = TestClient(create_app(settings, scripted_opener(http_error(503), NET_INCOME)))
+            client.post("/api/documents", files={"file": ("harbor.pdf", report_pdf(), "application/pdf")})
+            r = client.post("/api/ask", json={"question": "What was net income?"}).json()
+            client.app.state.store.engine.dispose()
+        self.assertEqual(r["status"], "answered")
+
+
+class RenamedEmbedder(HashingEmbedder):
+    """Same vectors as the hashing embedder under another name, as if the document came from another embedder."""
+    name = "previous-embedder"
+
+
+class BrokenEmbedder(HashingEmbedder):
+    def embed_documents(self, texts):
+        raise gemini.AIError("Gemini is down.")
+
+
+class ReembedTests(AppTestCase):
+    """At start-up, documents with no vectors for the current embedder are re-embedded from their stored text."""
+
+    def store_with(self, embedder):
+        store = Store(self.settings, embedder)
+        self.addCleanup(store.engine.dispose)
+        return store
+
+    def test_documents_from_another_embedder_are_reembedded_at_startup(self):
+        old = self.store_with(RenamedEmbedder())
+        doc, _ = old.add_document("harbor.pdf", report_pdf())
+        old.engine.dispose()
+        self.client_with(NET_INCOME)
+        health = self.client.get("/api/health").json()
+        self.assertEqual((health["passages_indexed"], health["documents_not_indexed"]), (doc["chunks"], 0))
+        self.assertEqual(self.client.get("/api/documents").json()[0]["embedder"], HashingEmbedder.name)
+        r = self.client.post("/api/ask", json={"question": "What was net income?"}).json()
+        self.assertEqual(r["status"], "answered")
+        again = TestClient(create_app(self.settings, fake_gemini()))           # nothing left to re-embed
+        self.assertEqual(again.app.state.store.reembed_stale(), 0)
+        again.app.state.store.engine.dispose()
+
+    def test_a_failed_reembedding_does_not_stop_the_service(self):
+        old = self.store_with(RenamedEmbedder())
+        old.add_document("harbor.pdf", report_pdf())
+        old.engine.dispose()
+        with self.assertLogs("app.store", "WARNING"):
+            store = self.store_with(BrokenEmbedder())
+        self.assertEqual((store.stats()["passages_indexed"], store.stats()["documents_not_indexed"]), (0, 1))
+
+
+class SpaRoutingTests(AppTestCase):
+    """With the web page built, an unknown /api/* path is a JSON 404, not the page."""
+
+    def setUp(self):
+        super().setUp()
+        dist = Path(self.tmp.name) / "dist"
+        (dist / "assets").mkdir(parents=True)
+        (dist / "index.html").write_text("<!doctype html><title>app</title>")
+        patcher = mock.patch.object(main_module, "FRONTEND", dist)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
+    def test_unknown_api_path_is_a_json_404(self):
+        self.client_with()
+        for path in ("/api/does-not-exist", "/api/documents/1/extra", "/api"):
+            with self.subTest(path=path):
+                r = self.client.get(path)
+                self.assertEqual(r.status_code, 404)
+                self.assertTrue(r.headers["content-type"].startswith("application/json"))
+                self.assertEqual(r.json(), {"detail": "No such API endpoint."})
+
+    def test_other_paths_still_get_the_web_page(self):
+        self.client_with()
+        r = self.client.get("/review/queue")
+        self.assertEqual(r.status_code, 200)
+        self.assertIn("text/html", r.headers["content-type"])
+        self.assertEqual(self.client.get("/api/health").status_code, 200)
+        self.assertEqual(self.client.get("/apiary").status_code, 200)        # only the api/ prefix is reserved
 
 
 if __name__ == "__main__":

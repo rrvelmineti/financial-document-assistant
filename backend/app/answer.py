@@ -1,7 +1,7 @@
 """Answer only from retrieved passages, and verify the evidence before showing an answer.
 
 Statuses:
-  answered    every cited quote appears in its passage, and every number in the answer is in the cited text
+  answered    every citation checks out, and every number in the answer is in a cited quote
   not_found   the model said the passages do not contain the answer, or nothing was retrieved
   unverified  the model answered, but its evidence did not check out; the answer is withheld
   no_ai       no Gemini key is configured; the most relevant passages are returned instead
@@ -13,8 +13,18 @@ from . import gemini
 
 NOT_FOUND = "Not found in these documents."
 # Bump when the rules in verify() change, so audit records say which rules judged an answer.
-VERIFIER_VERSION = "quote-and-figure/1"
+# /2 is the strict rule set that paid answers need; /1 is the earlier lenient one (VERIFY_MODE=lenient).
+VERIFIER_VERSION = "quote-and-figure/2"
+LENIENT_VERIFIER_VERSION = "quote-and-figure/1"
 NUMBER = re.compile(r"\d[\d,]*(?:\.\d+)?")
+YEAR = re.compile(r"(?:19|20)\d\d")
+# PDF extraction sometimes puts a space after a thousands comma ("15, 259,556"); read that as one number.
+# Only a 1-3 digit leading group joins, so "in 2024, 150 banks" stays two numbers.
+SPLIT_THOUSANDS = re.compile(r"(?<![\d.])(\d{1,3}(?:,\d{3})*),\s+(?=\d{3}(?!\d))")
+
+
+def verifier_version(strict=True):
+    return VERIFIER_VERSION if strict else LENIENT_VERIFIER_VERSION
 
 
 def normalise(text):
@@ -28,7 +38,11 @@ def normalise(text):
 
 
 def numbers_in(text):
-    return {n.replace(",", "").rstrip(".") for n in NUMBER.findall(text)}
+    return {n.replace(",", "").rstrip(".") for n in NUMBER.findall(SPLIT_THOUSANDS.sub(r"\1,", text or ""))}
+
+
+def years_in(text):
+    return {n for n in numbers_in(text) if YEAR.fullmatch(n)}
 
 
 def build_prompt(question, passages):
@@ -52,11 +66,17 @@ def build_prompt(question, passages):
         f"Passages:\n{blocks}\n\nQuestion: {question}")
 
 
-def verify(raw, passages, model, question=""):
+def verify(raw, passages, model, question="", strict=True):
     """Turn the model's JSON into a result, keeping only evidence that is really in the passages.
 
-    Every number in the answer must appear in a cited passage or in the question itself
-    (so an answer may repeat the year the user asked about). Single digits are exempt.
+    Strict (the default, and what paid answers are judged by):
+      - every citation must be valid: it names a retrieved passage, and its quote (at least 8 characters,
+        ignoring whitespace) appears word for word in that passage. One bad citation withholds the answer;
+      - every number in the answer, single digits included, must appear in a cited quote. The only other
+        numbers allowed are years and units the cited passage's page states elsewhere (its `context`, such
+        as "(Dollars in Thousands); columns: 2024 2023") and years named in the question.
+    Lenient (VERIFY_MODE=lenient, verifier quote-and-figure/1): one valid citation is enough, the number
+    check reads the whole cited passages and the question, and single digits are exempt.
     """
     if not isinstance(raw, dict) or not isinstance(raw.get("found"), bool):
         return {"status": "unverified", "reason": "The model's answer was not in the expected format.",
@@ -68,10 +88,14 @@ def verify(raw, passages, model, question=""):
     citations, rejected = [], []
     for c in raw.get("citations") or []:
         if not isinstance(c, dict):
+            if strict:
+                rejected.append("a citation was not in the expected format")
             continue
         p, quote = labels.get(str(c.get("passage", "")).strip("[] ")), c.get("quote")
-        if p is None or not isinstance(quote, str) or len(normalise(quote)) < 8:
+        if p is None:
             rejected.append("a citation pointed at no retrieved passage")
+        elif not isinstance(quote, str) or len(normalise(quote)) < 8:
+            rejected.append(f"a quote on {p['filename']} page {p['page']} was missing or too short to check")
         elif normalise(quote) not in normalise(p["text"]):
             rejected.append(f"a quote was not found word for word on {p['filename']} page {p['page']}")
         else:
@@ -83,11 +107,21 @@ def verify(raw, passages, model, question=""):
         return {**base, "status": "unverified", "reason": "The model said it found an answer but gave none."}
     if not citations:
         return {**base, "status": "unverified", "reason": "None of the model's quotes could be found in the passages."}
-    cited_numbers = set().union(numbers_in(question), *(numbers_in(c["passage"]) for c in citations))
-    unsupported = sorted(n for n in numbers_in(answer) if n not in cited_numbers and len(n) > 1)
+    if strict and rejected:
+        return {**base, "status": "unverified",
+                "reason": "Every citation must check out, but " + "; ".join(sorted(set(rejected))) + "."}
+    if strict:
+        allowed = set().union(years_in(question), *(numbers_in(c["quote"]) | numbers_in(c["context"])
+                                                     for c in citations))
+        unsupported = sorted(n for n in numbers_in(answer) if n not in allowed)
+        where = "the cited quotes"
+    else:
+        allowed = set().union(numbers_in(question), *(numbers_in(c["passage"]) for c in citations))
+        unsupported = sorted(n for n in numbers_in(answer) if n not in allowed and len(n) > 1)
+        where = "the cited passages"
     if unsupported:
         return {**base, "status": "unverified",
-                "reason": "The answer contains figures not in the cited passages: " + ", ".join(unsupported) + "."}
+                "reason": f"The answer contains figures not in {where}: " + ", ".join(unsupported) + "."}
     return {**base, "status": "answered", "answer": answer.strip()}
 
 
@@ -106,4 +140,4 @@ def answer_question(question, store, settings, opener=None, document_ids=None):
                                    settings.gemini_model, opener)
     except gemini.AIError as exc:
         return {"status": "error", "answer": None, "citations": [], "passages": shown, "reason": str(exc)}
-    return {**verify(raw, passages, settings.gemini_model, question), "passages": shown}
+    return {**verify(raw, passages, settings.gemini_model, question, settings.strict_verify), "passages": shown}

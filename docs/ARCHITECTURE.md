@@ -94,31 +94,43 @@ The README's outcome table lists only the first four. `error` is real and is log
 `normalise(text)` folds curly single and double quotes to straight ones, removes **all** whitespace and
 lowercases. This tolerates PDF extraction artefacts like "de creased" and "b illion".
 
+There are two rule sets, chosen with `VERIFY_MODE`:
+
+- **`strict`** is the default, and the rule set paid answers are judged by. Its verifier version is `quote-and-figure/2`.
+- **`lenient`** is the earlier behaviour (`quote-and-figure/1`). Every API response names the version that judged it.
+
 Applied in order:
 
 1. If the model output is not a dict with a boolean `found`, the result is `unverified` ("not in the expected format").
 2. If `found` is `false`, the result is `not_found` with the answer "Not found in these documents."
 3. Each citation is checked:
-   - `passage` (brackets and spaces stripped) must be one of the retrieved labels `P1…Pn`, and `quote`
-     must be a string of **at least 8 characters after normalising**. Otherwise it is rejected as "a citation
-     pointed at no retrieved passage".
+   - `passage` (brackets and spaces stripped) must be one of the retrieved labels `P1…Pn`. Otherwise it is
+     rejected as "a citation pointed at no retrieved passage".
+   - `quote` must be a string of **at least 8 characters after normalising**. Otherwise it is rejected as
+     "a quote … was missing or too short to check".
    - `normalise(quote)` must be a substring of `normalise(passage.text)`. The page `context` doesn't count.
      Otherwise it is rejected as "a quote was not found word for word on <file> page <n>".
-   - Non-dict citations are skipped silently.
-   - Rejected citations are returned in `rejected_citations`. **The answer can still pass if at least one
-     citation is valid.**
+   - A non-dict citation is rejected in strict mode and skipped in lenient mode.
+   - Rejected citations are returned in `rejected_citations`.
 4. If the answer is empty, the result is `unverified`.
 5. If no citation is valid, the result is `unverified`.
-6. Number check: every number in the answer matching `\d[\d,]*(?:\.\d+)?`, with commas removed, must
-   appear among the numbers in the **whole text of the cited passages** (not just the quotes) or in the
-   **question**. Single-digit numbers are exempt. Otherwise the result is `unverified`, and the reason lists the figures.
-   A consequence is that calculated, rounded or converted figures are withheld by design.
-7. Otherwise the result is `answered`, with the trimmed answer and the valid citations (each carries chunk id,
+6. **Strict only:** if any citation was rejected, the result is `unverified` ("Every citation must check out, but …").
+7. Number check. The answer's numbers are matched by `\d[\d,]*(?:\.\d+)?` with commas removed. A thousands
+   group split by a space after its comma ("15, 259,556") counts as one number.
+   - **Strict:** every number in the answer, **single digits included**, must appear in a **cited quote**.
+     The only other numbers allowed are:
+     - years and units in the page `context` of a cited passage (for example "2024" from
+       "(Dollars in Thousands); columns: 2024 2023");
+     - **years** (19xx/20xx) named in the question.
+   - **Lenient:** every number of two or more digits must appear in the whole text of the cited passages or in the question.
+   - Otherwise the result is `unverified`, and the reason lists the figures. Calculated, rounded or converted
+     figures are withheld by design.
+8. Otherwise the result is `answered`, with the trimmed answer and the valid citations (each carries chunk id,
    document, page, quote, full passage and context).
 
 The prompt also tells the model to copy numbers exactly, not to calculate, to use the context note for units
 and years but quote only the passage text, and to keep answers to 1–3 sentences. Those instructions are
-requests to the model. Only rules 1–7 are enforced.
+requests to the model. Only rules 1–8 are enforced.
 
 ## 6. HTTP endpoints (`backend/app/main.py`)
 
@@ -202,6 +214,24 @@ Gemini-embedding retrieval has never been measured.
 ## 9. Known issues: broken or untested
 
 Items marked **confirmed** were reproduced on this branch with a scratch copy of the repo. The others come from reading the code.
+
+**Fixed after this was written (Prompt 3.0):**
+
+- **Item 1:** at start-up, `Store.reembed_stale` re-embeds documents stored under another embedder from their
+  saved passage text. A failure is logged and retried at the next start. `/api/health` reports `documents_not_indexed`.
+  `render.yaml` also pins `EMBEDDER=hashing`.
+- **Item 3:** unknown `/api/*` paths return a JSON 404.
+- **Item 4:** `test_go_live` writes its own results file.
+- **Item 6:**
+  - strict mode requires every citation to be valid;
+  - it reads figures from the quotes, not the whole passage;
+  - it allows years and units from the cited page's context;
+  - it checks single digits;
+  - it gives short quotes an accurate reason.
+
+  Numbers written as words are still not checked.
+- **Gemini outages:** `gemini._post` retries once with backoff on 429, 5xx and timeouts. Each try gets 40 s,
+  inside the gateway's 90 s engine timeout.
 
 ### Looks broken or inconsistent
 

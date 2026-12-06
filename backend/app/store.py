@@ -1,15 +1,18 @@
 """Document metadata and passages in PostgreSQL (or SQLite locally); vectors searched with FAISS."""
 import hashlib
 import json
+import logging
 import threading
 from datetime import datetime, timezone
 
 import faiss
 import numpy as np
 from sqlalchemy import (JSON, Column, DateTime, ForeignKey, Integer, LargeBinary, MetaData, String, Table, Text,
-                        create_engine, delete, event, func, insert, select)
+                        bindparam, create_engine, delete, event, func, insert, select, update)
 
 from .documents import chunk_pages, read_pages
+
+log = logging.getLogger(__name__)
 
 metadata = MetaData()
 
@@ -39,7 +42,7 @@ questions = Table(
     Column("id", Integer, primary_key=True, autoincrement=True),
     Column("asked_at", DateTime(timezone=True), nullable=False),
     Column("question", Text, nullable=False),
-    Column("status", String(20), nullable=False),     # answered | not_found | unverified | no_ai
+    Column("status", String(20), nullable=False),     # answered | not_found | unverified | no_ai | error
     Column("answer", Text),
     Column("citations", JSON),
     Column("model", String(100)),
@@ -75,7 +78,43 @@ class Store:
         metadata.create_all(self.engine)
         self.lock = threading.Lock()
         self.index = faiss.IndexIDMap(faiss.IndexFlatIP(embedder.dim))
+        self.reembed_stale()
         self._load_index()
+
+    def reembed_stale(self):
+        """Re-embed every document whose stored vectors come from another embedder.
+
+        Without this, switching EMBEDDER (or setting GEMINI_API_KEY, which changes the default) leaves those
+        documents listed but unsearchable. The stored passage text is re-embedded; the file is not needed.
+        A document that fails (for example, Gemini is unreachable) is logged and tried again at the next start.
+        Returns the number of documents re-embedded.
+        """
+        with self.engine.connect() as conn:
+            stale = conn.execute(select(documents.c.id, documents.c.filename, documents.c.embedder)
+                                 .where(documents.c.embedder != self.embedder.name)
+                                 .order_by(documents.c.id)).all()
+        done = 0
+        for doc in stale:
+            with self.engine.connect() as conn:
+                rows = conn.execute(select(chunks.c.id, chunks.c.text).where(chunks.c.document_id == doc.id)
+                                    .order_by(chunks.c.id)).all()
+            try:
+                vectors = self.embedder.embed_documents([r.text for r in rows]) if rows else []
+            except Exception as exc:                    # noqa: BLE001 - keep the service up; retry next start
+                log.warning("could not re-embed document %s (%s) with %s: %s",
+                            doc.id, doc.filename, self.embedder.name, exc)
+                continue
+            with self.lock, self.engine.begin() as conn:
+                if rows:
+                    conn.execute(update(chunks).where(chunks.c.id == bindparam("cid"))
+                                 .values(embedding=bindparam("vec")),
+                                 [{"cid": r.id, "vec": np.asarray(v, dtype=np.float32).tobytes()}
+                                  for r, v in zip(rows, vectors)])
+                conn.execute(update(documents).where(documents.c.id == doc.id).values(embedder=self.embedder.name))
+            log.info("re-embedded document %s (%s): %s -> %s, %d passages",
+                     doc.id, doc.filename, doc.embedder, self.embedder.name, len(rows))
+            done += 1
+        return done
 
     def _load_index(self):
         """Rebuild the in-memory FAISS index from stored vectors made by the current embedder."""
@@ -226,5 +265,8 @@ class Store:
         with self.engine.connect() as conn:
             n_docs = conn.execute(select(func.count()).select_from(documents)).scalar_one()
             n_q = conn.execute(select(func.count()).select_from(questions)).scalar_one()
-        return {"documents": n_docs, "passages_indexed": int(self.index.ntotal), "questions_logged": n_q,
+            stale = conn.execute(select(func.count()).select_from(documents)
+                                 .where(documents.c.embedder != self.embedder.name)).scalar_one()
+        return {"documents": n_docs, "documents_not_indexed": stale,
+                "passages_indexed": int(self.index.ntotal), "questions_logged": n_q,
                 "embedder": self.embedder.name, "database": self.engine.dialect.name}

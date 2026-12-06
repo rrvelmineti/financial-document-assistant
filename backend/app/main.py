@@ -12,7 +12,7 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
 from . import gemini
-from .answer import VERIFIER_VERSION, answer_question
+from .answer import answer_question, verifier_version
 from .config import ROOT, load_settings
 from .documents import DocumentError
 from .embeddings import make_embedder
@@ -95,7 +95,7 @@ def create_app(settings=None, opener=None):
         for c in result.get("citations", []):
             c["document_sha256"] = hashes.get(c["document_id"])
         documents = [{"id": i, "sha256": h} for i, h in sorted(hashes.items())]
-        return {**result, "latency_ms": latency, "question_id": question_id, "verifier_version": VERIFIER_VERSION,
+        return {**result, "latency_ms": latency, "question_id": question_id, "verifier_version": verifier_version(settings.strict_verify),
                 "release": settings.release or None, "documents": documents}
 
     @app.get("/api/review-queue")
@@ -123,6 +123,8 @@ def create_app(settings=None, opener=None):
 
         @app.get("/{path:path}", include_in_schema=False)
         def spa(path: str):
+            if path == "api" or path.startswith("api/"):    # an API client wants JSON, not the web page
+                raise HTTPException(404, "No such API endpoint.")
             return FileResponse(FRONTEND / "index.html")
 
     return app

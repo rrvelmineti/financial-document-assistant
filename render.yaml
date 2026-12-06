@@ -42,6 +42,8 @@ services:
         sync: false
       - key: GEMINI_MODEL
         value: gemini-3.5-flash-lite
+      - key: EMBEDDER                  # pinned: without it, a set GEMINI_API_KEY switches to gemini embeddings
+        value: hashing                 # and every stored hashing vector drops out of the index
       - key: INTERNAL_API_KEY          # shared with the gateway; the engine refuses everyone else
         generateValue: true
 

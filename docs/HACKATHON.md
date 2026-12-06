@@ -15,7 +15,9 @@ An agent that buys answers from another agent cannot tell a correct figure from 
 1. The engine retrieves passages from public US federal financial reports and asks Gemini for an answer with exact quotes.
 2. A deterministic verifier checks two things:
    - every quote appears word for word in the page it cites
-   - every figure in the answer appears in the cited text
+   - every figure in the answer appears in a cited quote (strict mode, verifier `quote-and-figure/2`). The only
+     other numbers allowed are years and units stated on the cited page and years named in the question.
+   - every citation checks out: one bad citation withholds the whole answer
 3. The outcome decides the price:
    - **Verified:** the buyer pays 0.05 CCD.
    - **Withheld (`unverified`) or `not_found`:** the buyer pays nothing.
@@ -74,6 +76,11 @@ Article 12 requires automatic logging for high-risk AI systems. This system is p
 | Traceability | Model, `verifier_version`, engine release (git commit), engine `question_id`, verdict, billing decision and reason, settlement status and transaction hash |
 
 Integrity comes from the append-only table and the hash chain. For retention of at least 6 months (Art. 19), see the go-live plan.
+
+## Evidence
+
+- The first full testnet run (6 December 2026): `docs/evidence/e2e-2026-12-06.md`
+- Demo questions that are stable under strict mode: `docs/DEMO-QUESTIONS.md`
 
 ## Links (fill in after the testnet run)
 
