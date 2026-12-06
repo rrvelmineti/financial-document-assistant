@@ -11,6 +11,7 @@
 import { writeFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { sha256Hex } from "../src/audit.js";
+import { MCP_PATH, MCP_TOOL } from "../src/mcp.js";
 import { CAIP2, cardUrl, env, mcp } from "./lib.js";
 
 const publicUrl = env("PUBLIC_URL").replace(/\/$/, "");
@@ -23,8 +24,9 @@ const agentUri = cardUrl(publicUrl);
 const description =
   "Answers questions about public US federal financial reports (FDIC 2024 annual report financial section, SEC FY2025 agency financial report, " +
   "FY2025 Financial Report of the US Government). Every answer is checked before it is sold: each quote must appear word for word in the cited " +
-  "page and every figure must appear in the cited text. Buyers pay over x402 on Concordium only when that check passes; withheld and not-found " +
-  "answers are free. Every request writes a hash-chained audit record (EU AI Act Article 12 style).";
+  "page and every figure must appear in the cited text. Each citation links to the official source PDF at the cited page. Buyers pay over x402 " +
+  "on Concordium only when that check passes; withheld and not-found answers are free. Available as POST /ask and as the paid MCP tool " +
+  "ask_verified at /mcp. Every request writes a hash-chained audit record (EU AI Act Article 12 style).";
 
 const built = await mcp<{ agent_card_json: string; token_address: string }>("build_agent_card", {
   name: "VerifiedAnswers",
@@ -37,8 +39,10 @@ const built = await mcp<{ agent_card_json: string; token_address: string }>("bui
     {
       id: "verified-financial-answer",
       name: "Verified financial answer",
-      description: "Answer a question from the indexed financial reports with page-level citations; charged only if every quote and figure is verified.",
-      tags: ["finance", "verification", "citations", "x402", "pay-on-verify"],
+      description:
+        "Answer a question from the indexed financial reports with page-level citations (title, page, exact quote, official source link); " +
+        "charged only if every quote and figure is verified. Over HTTP (POST /ask) or MCP (tool ask_verified).",
+      tags: ["finance", "verification", "citations", "x402", "pay-on-verify", "mcp"],
       examples: ["What was the FDIC's net income in 2024?", "What was the US government's net cost of operations in FY2025?"],
     },
   ],
@@ -46,12 +50,15 @@ const built = await mcp<{ agent_card_json: string; token_address: string }>("bui
 
 const card = JSON.parse(built.agent_card_json);
 const askUrl = `${publicUrl}/ask`;
+const mcpUrl = `${publicUrl}${MCP_PATH}`;
+const mcpEndpoint = { endpoint: mcpUrl, transport: "streamable-http", tool: MCP_TOOL };
 
 card.type = "https://eips.ethereum.org/EIPS/eip-8004#registration-v1";
 card.provider = { organization: "VerifiedAnswers", url: publicUrl };
 card.documentationUrl = `${publicUrl}/`;
 card.services = [
-  { name: "x402", endpoint: askUrl, version: "2" },
+  { name: "x402", endpoint: askUrl, version: "2" }, // first and by name: buyers find the paid HTTP endpoint here
+  { name: "MCP", endpoint: mcpUrl, version: "2025-06-18" }, // the same, as the paid MCP tool ask_verified
   { name: "agent-card", endpoint: agentUri, version: "1.0" },
   { name: "audit-log", endpoint: `${publicUrl}/audit/head`, version: "1" },
 ];
@@ -62,18 +69,19 @@ card.capabilities.extensions.push(
     uri: "https://github.com/google-a2a/a2a-x402/v0.1",
     description: "Payments over x402 (exact scheme) on Concordium, fees sponsored by the seller's facilitator.",
     required: true,
-    params: { network: CAIP2, scheme: "exact", asset: priceAsset, amount: priceAmount, payTo: owner, endpoint: askUrl },
+    params: { network: CAIP2, scheme: "exact", asset: priceAsset, amount: priceAmount, payTo: owner, endpoint: askUrl, mcp: mcpEndpoint },
   },
   {
     uri: `${publicUrl}/extensions/pay-on-verify/v1`,
     description: "Pay on verify: the x402 payment is settled only when the answer passes the quote-and-figure verifier.",
     required: false,
     params: {
-      verifier: "quote-and-figure/1",
+      verifier: "quote-and-figure/2",
       billable: "status == answered and no citation rejected",
       free: ["unverified (withheld)", "not_found", "no_ai", "error"],
       price: { amount: priceAmount, asset: priceAsset, decimals: 6 },
       audit: { head: `${publicUrl}/audit/head`, record: `${publicUrl}/audit/{audit_id}` },
+      mcp: mcpEndpoint,
     },
   },
 );

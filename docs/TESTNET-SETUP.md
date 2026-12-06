@@ -160,6 +160,21 @@ export ENGINE_URL=https://<engine> FACILITATOR_URL=https://<facilitator>
 
 Expect a verified answer to cost exactly 0.05 CCD (fees are sponsored) and a not-found or withheld answer to cost nothing.
 
+### Over MCP
+
+The same answers are sold as the paid MCP tool `ask_verified` at `https://<gateway>/mcp` (Streamable HTTP, stateless,
+x402 MCP transport from `@x402/mcp`). The Agent Card lists it as the `MCP` service. To buy over MCP:
+
+```bash
+npm run mcp-ask -- --demo
+```
+
+This finds the agent in the registry, checks the badge, connects to the MCP endpoint the verified card advertises,
+and calls `ask_verified` twice: a verified question (charged 0.05 CCD, with a settlement link) and a question that is
+not in the documents (free: the tool returns `isError` with `charge 0`, and the signed transaction is never submitted).
+It re-hashes each audit record and exits non-zero if either outcome is wrong. `npm run mcp-ask -- "your question"`
+asks one question. The same `CCD_SUBMIT=wallet-proxy` and `WARMUP_SECONDS` settings apply.
+
 ### Negative test: sellers the buyer must refuse
 
 ```bash

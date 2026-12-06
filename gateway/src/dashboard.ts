@@ -169,7 +169,7 @@ export function renderDashboard(d: DashboardData): string {
       return `<tr>
 <td data-label="Time" class="t">${esc(utc(record.finished_at))}</td>
 <td data-label="Question" class="q">${esc(record.request.question)}${evidence(record.result)}</td>
-<td data-label="Verdict">${esc(verdictLabel(record.result))}</td>
+<td data-label="Verdict">${esc(verdictLabel(record.result))}${record.request.transport === "mcp" ? `<br><span class="muted">via MCP</span>` : ""}</td>
 <td data-label="Charge"><span class="pill ${charge.charged ? "paid" : "free"}">${esc(charge.text)}</span></td>
 <td data-label="Verifier"><span class="mono">${esc(record.result.verifier_version ?? "–")}</span></td>
 <td data-label="Audit hash"><a class="mono" href="${esc(`${d.publicUrl}/audit/${row.id}`)}" title="${esc(row.record_hash)}">#${row.seq} ${esc(row.record_hash.slice(0, 12))}…</a></td>
@@ -264,6 +264,7 @@ footer { margin: 24px 0 8px; font-size: .85em; }
 <dt>Withheld, not found</dt><dd>Free</dd>
 <dt>Pay to</dt><dd class="mono">${esc(d.sellerAddress)}</dd>
 <dt>Endpoint</dt><dd class="mono">POST ${esc(`${d.publicUrl}/ask`)}</dd>
+<dt>MCP</dt><dd class="mono">${esc(`${d.publicUrl}/mcp`)} <span class="muted">tool ask_verified</span></dd>
 </dl>
 </section>
 <section class="card" aria-label="Audit log">

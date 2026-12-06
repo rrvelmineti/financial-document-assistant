@@ -39,6 +39,16 @@ The verifier is the existing engine (`backend/app/answer.py`). On the evaluation
   The buyer gets the answer either way, and a `PAYMENT-RESPONSE` receipt that has a transaction hash only when it was charged.
 - The rule is one function, `gateway/src/billing.ts`: billable means `status == "answered"` and no citation was rejected.
 
+**The same, as a paid MCP tool.** `POST /mcp` on the gateway serves the MCP tool `ask_verified` (Streamable HTTP,
+stateless) through the x402 MCP transport (`@x402/mcp`), with the same Concordium `exact` scheme and price.
+- A call without payment gets a `PaymentRequired` result. The buyer's MCP client signs and calls again with the payment in `_meta`.
+- The payment is verified, the engine answers, and the same billing rule decides. Only a billable answer returns a
+  normal tool result, which is what makes the payment wrapper settle. Every free outcome returns `isError` with
+  `charge 0`, so the wrapper cancels and the signed transaction is never submitted.
+- Each call writes the same hash-chained audit record, marked `request.transport: "mcp"`.
+- The Agent Card lists the endpoint as its `MCP` service. `npm run mcp-ask -- --demo` is a buyer that finds it through
+  the registry, checks the badge and pays over MCP.
+
 **Trust through the registry, not the seller's word.** The buyer (`buyer/`):
 1. Finds the seller with the hosted Concordium MCP (`search_agents`).
 2. Fetches the Agent Card from the on-chain `agent_uri`.
@@ -55,6 +65,20 @@ Every Concordium account comes from an identity verified by an identity provider
 - Every request to the paid route appends one record to a Postgres table that is append-only (a trigger rejects UPDATE and DELETE) and hash-chained (`record_hash = sha256(prev_hash + canonical_json(record))`).
 - The response carries the `audit_id`. The buyer re-hashes its record and confirms that the record's transaction matches its receipt.
 - `npm run audit:verify` replays the whole chain.
+
+## Related work and how we differ
+
+- **x402 per-call financial data APIs** (findata-mcp, Toolstem SEC MCP, Mercury402) charge for every call, whether
+  or not the answer is right.
+- **Cited SEC answer services** (Cite-Finance, Tributary Data, stocks.team) give citations but sell subscriptions, and
+  the seller has no agent identity a buyer can check.
+- **Pay-on-correctness** exists as research and demos (x402r, x402resolve).
+
+Our difference:
+- every answer is checked against its source before it is sold;
+- there is no charge when the check fails;
+- the seller is a Concordium-verified agent (registry entry, pinned card, badge);
+- every answer has a tamper-evident audit record.
 
 ## Concordium integration
 
@@ -91,6 +115,7 @@ Integrity comes from the append-only table and the hash chain. For retention of 
 
 - **Repository:** https://github.com/rrvelmineti/financial-document-assistant/tree/concordium-hackathon
 - **Gateway / Agent Card:** `https://<gateway>/` and `https://<gateway>/.well-known/agent-card.json`
+- **MCP endpoint:** `https://<gateway>/mcp` (tool `ask_verified`)
 - **Badge check:** `https://agent-registry-mcp.concordium.com/v1/check-badge/<AGENT_TOKEN_ADDRESS>?network=testnet`
 - **CCDExplorer transactions:**
   - `register`
@@ -110,6 +135,7 @@ Integrity comes from the append-only table and the hash chain. For retention of 
    - Questions 2–4 (gross costs, debt-to-GDP, consolidation entities): the same.
    - Question 5 (Apple revenue): not in the documents. Free, the balance is unchanged, and "our signed transaction was never submitted".
    - The questions and their three-run stability check are in `docs/DEMO-QUESTIONS.md`.
+   - Optional, `npm run mcp-ask -- --demo`: the same purchase as an MCP client (tool `ask_verified`), one charged and one free.
    - Optional, `npm run demo -- --negative`: a fake seller that is not in the registry and an impostor on the registered endpoint with the wrong `payTo`. Both are refused before signing, 0 signatures, balance unchanged.
 4. **2:10–2:40, accountability.** Open `/dashboard` (the latest records, charged or free, with CCDExplorer links), then one `/audit/<id>` record and run `npm run audit:verify` (chain intact). Mention the append-only trigger.
 5. **2:40–3:00, path to mainnet** (below).

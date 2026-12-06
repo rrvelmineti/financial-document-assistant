@@ -1,6 +1,7 @@
 /**
  * VerifiedAnswers gateway: sells verified answers over x402 on Concordium.
  *
+ *   POST /mcp    the same, as the paid MCP tool `ask_verified` (x402 MCP transport; see mcp.ts).
  *   POST /ask    paid route. The x402 middleware verifies the buyer's signed (unsubmitted) payment,
  *                the engine answers, and the payment is settled only if the answer is billable.
  *                Free outcomes skip settlement, so the buyer's transaction is never submitted.
@@ -12,14 +13,15 @@ import { randomUUID } from "node:crypto";
 import express, { type Request, type Response } from "express";
 import { paymentMiddleware, x402ResourceServer } from "@x402/express";
 import type { FacilitatorClient } from "@x402/core/server";
-import type { PaymentPayload, SettleResponse } from "@x402/core/types";
-import { decodePaymentSignatureHeader } from "@x402/core/http";
+import type { SettleResponse } from "@x402/core/types";
 import { ExactConcordiumScheme } from "@x402/concordium/exact/server";
 import { getExplorerTxUrl } from "@x402/concordium";
-import { type AuditRecord, type AuditStore, type SettlementStatus, sha256Hex } from "./audit.js";
-import { billingReason, type EngineResult, isBillable } from "./billing.js";
+import { type AuditRecord, type AuditStore, type SettlementStatus } from "./audit.js";
+import { auditBase, callEngine, type Draft, emptyResult, parseAsk, payerFromHeader, paymentFields, publicBody, resultFields } from "./ask.js";
+import type { EngineResult } from "./billing.js";
 import type { Config } from "./config.js";
 import { badgeChecker, DASHBOARD_RECORDS, renderDashboard } from "./dashboard.js";
+import { MCP_PATH, MCP_TOOL, mcpRouter } from "./mcp.js";
 
 export const AUDIT_ID_HEADER = "x-va-audit-id";
 export const BILLABLE_HEADER = "x-va-billable";
@@ -33,21 +35,6 @@ export interface AppDeps {
   agentCard?: Buffer | null;
   /** Fetch for Concordium's public badge check on the dashboard. */
   badgeFetch?: typeof fetch;
-}
-
-/** Everything known about a request when the handler finishes, waiting for the settlement outcome. */
-type Draft = Omit<AuditRecord, "finished_at" | "payment"> & { payment: Omit<AuditRecord["payment"], "settlement_status" | "transaction" | "error"> };
-
-function payerFromHeader(header: string | undefined): { payload: PaymentPayload | null; payer: string | null } {
-  if (!header) return { payload: null, payer: null };
-  try {
-    const payload = decodePaymentSignatureHeader(header) as PaymentPayload;
-    const p = payload.payload as Record<string, any>;
-    const payer = p?.sender ?? p?.signedTransaction?.header?.sender ?? null;
-    return { payload, payer: typeof payer === "string" ? payer : null };
-  } catch {
-    return { payload: null, payer: null };
-  }
 }
 
 export function createApp({ config, facilitator, audit, engineFetch = fetch, agentCard = null, badgeFetch = fetch }: AppDeps) {
@@ -122,6 +109,8 @@ export function createApp({ config, facilitator, audit, engineFetch = fetch, age
       name: "VerifiedAnswers",
       description: routes["POST /ask"].description,
       paid_endpoint: `${config.publicUrl}/ask`,
+      mcp_endpoint: `${config.publicUrl}${MCP_PATH}`,
+      mcp_tool: MCP_TOOL,
       agent_card: `${config.publicUrl}/.well-known/agent-card.json`,
       network: config.network,
       price,
@@ -165,6 +154,12 @@ export function createApp({ config, facilitator, audit, engineFetch = fetch, age
       free: ["unverified (answer withheld)", "not_found", "no_ai", "error", "engine unavailable"],
       response_fields: { billable: "boolean", charge: "{amount, asset}", billing_reason: "string", audit_id: "uuid" },
       receipt: "PAYMENT-RESPONSE header: transaction hash when charged, empty transaction when not charged",
+      mcp: {
+        endpoint: `${config.publicUrl}${MCP_PATH}`,
+        tool: MCP_TOOL,
+        transport: "x402 MCP transport: PaymentRequired in the tool result, payment in _meta['x402/payment'], receipt in _meta['x402/payment-response']",
+        free: "free outcomes return isError: true with charge 0, so the payment is never settled",
+      },
       audit: { head: `${config.publicUrl}/audit/head`, record: `${config.publicUrl}/audit/{audit_id}`, chain: "record_hash = sha256(prev_hash + canonical_json(record))" },
     });
   });
@@ -186,50 +181,22 @@ export function createApp({ config, facilitator, audit, engineFetch = fetch, age
     res.json(row);
   });
 
+  // The MCP route takes its payment inside the tool call (x402 MCP transport), so it sits before the HTTP 402 middleware.
+  app.use(mcpRouter({ config, facilitator, audit, engineFetch }));
   app.use(paymentMiddleware(routes, server));
 
   app.post("/ask", async (req, res) => {
-    const question = typeof req.body?.question === "string" ? req.body.question.trim() : "";
-    const documentIds = Array.isArray(req.body?.document_ids) ? req.body.document_ids.filter(Number.isInteger) : null;
-    if (question.length < 3 || question.length > 1000) {
-      return void res.status(400).json({ error: "question must be 3 to 1000 characters." }); // >= 400: not settled
-    }
+    const parsed = parseAsk(req.body);
+    if ("error" in parsed) return void res.status(400).json({ error: parsed.error }); // >= 400: not settled
+    const { question, documentIds } = parsed;
     const id = randomUUID();
-    const startedAt = new Date().toISOString();
-    const { payload, payer } = payerFromHeader(req.header("payment-signature") ?? req.header("x-payment"));
-    const accepted = payload?.accepted;
-    const base = {
-      v: 1 as const,
-      id,
-      started_at: startedAt,
-      agent: {
-        name: "VerifiedAnswers",
-        network: config.network,
-        token_address: config.agentTokenAddress || null,
-        agent_id: config.agentId || null,
-        endpoint: `${config.publicUrl}/ask`,
-      },
-      request: { question, question_sha256: sha256Hex(question), document_ids: documentIds },
-    };
-    const payment = {
-      scheme: accepted?.scheme ?? "exact",
-      network: accepted?.network ?? config.network,
-      asset: accepted?.asset ?? config.priceAsset,
-      amount: accepted?.amount ?? config.priceAmount,
-      pay_to: accepted?.payTo ?? config.sellerAddress,
-      payer,
-    };
+    const { payload } = payerFromHeader(req.header("payment-signature") ?? req.header("x-payment"));
+    const base = auditBase(config, { id, question, documentIds, transport: "http" });
+    const payment = paymentFields(config, payload);
 
     let result: EngineResult;
     try {
-      const r = await engineFetch(`${config.engineUrl}/api/ask`, {
-        method: "POST",
-        headers: { "content-type": "application/json", ...(config.internalApiKey ? { "x-internal-key": config.internalApiKey } : {}) },
-        body: JSON.stringify({ question, document_ids: documentIds }),
-        signal: AbortSignal.timeout(config.engineTimeoutMs), // a sleeping free-plan engine takes ~50 s to wake
-      });
-      if (!r.ok) throw new Error(`engine answered HTTP ${r.status}`);
-      result = (await r.json()) as EngineResult;
+      result = await callEngine(config, engineFetch, question, documentIds);
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error);
       await audit.append({
@@ -241,70 +208,18 @@ export function createApp({ config, facilitator, audit, engineFetch = fetch, age
       return void res.status(502).json({ error: "The answering engine is unavailable. You have not been charged.", audit_id: id });
     }
 
-    const billable = isBillable(result);
-    const reason = billingReason(result);
-    const draft: Draft = {
-      ...base,
-      result: {
-        status: result.status,
-        billable,
-        billing_reason: reason,
-        answer: result.answer ?? null,
-        answer_sha256: result.answer ? sha256Hex(result.answer) : null,
-        reason: result.reason ?? null,
-        citations: (result.citations ?? []).map((c) => ({
-          document_id: c.document_id, document_sha256: c.document_sha256 ?? null, filename: c.filename, page: c.page, quote: c.quote,
-          title: c.title ?? c.filename, source_url: c.source_url ?? null,
-        })),
-        rejected_citations: result.rejected_citations?.length ?? 0,
-        documents_checked: result.documents ?? [],
-        passages_retrieved: (result.passages ?? []).map((p) => p.chunk_id),
-        model: result.model ?? null,
-        verifier_version: result.verifier_version ?? null,
-        engine_release: result.release ?? null,
-        engine_question_id: result.question_id ?? null,
-        engine_latency_ms: result.latency_ms ?? null,
-        verification: result.verification ?? null,
-      },
-      payment,
-    };
+    const draft: Draft = { ...base, result: resultFields(result), payment };
     // If no settle hook fires (e.g. the connection drops mid-settlement), still keep a record.
     const timer = setTimeout(() => void finalize(id, "unknown"), PENDING_TTL_MS);
     timer.unref();
     pending.set(id, { draft, timer });
 
     res.setHeader(AUDIT_ID_HEADER, id);
-    res.setHeader(BILLABLE_HEADER, String(billable));
-    res.json({
-      audit_id: id,
-      audit_url: `${config.publicUrl}/audit/${id}`,
-      billable,
-      charge: billable ? price : { amount: "0", asset: config.priceAsset },
-      billing_reason: reason,
-      status: result.status,
-      answer: result.answer ?? null,
-      reason: result.reason ?? null,
-      // Per citation: the document, the page, the exact quote and the official public source at that page.
-      citations: (result.citations ?? []).map((c) => ({
-        title: c.title ?? c.filename, filename: c.filename, page: c.page, quote: c.quote,
-        source_url: c.source_url ?? null, document_sha256: c.document_sha256 ?? null,
-      })),
-      rejected_citations: result.rejected_citations ?? [],
-      model: result.model ?? null,
-      verifier_version: result.verifier_version ?? null,
-      verification: result.verification ?? null,
-    });
+    res.setHeader(BILLABLE_HEADER, String(draft.result.billable));
+    res.json(publicBody(config, id, result));
   });
 
   return app;
-}
-
-function emptyResult(status: string, reason: string): AuditRecord["result"] {
-  return {
-    status, billable: false, billing_reason: "No answer was produced, so nothing was charged.", answer: null, answer_sha256: null,
-    reason, citations: [], rejected_citations: 0, documents_checked: [], passages_retrieved: [], model: null,
-    verifier_version: null, engine_release: null, engine_question_id: null, engine_latency_ms: null, verification: null,
-  };
 }
 
 export function explorerUrl(network: string, tx: string): string | undefined {

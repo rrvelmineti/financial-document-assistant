@@ -46,6 +46,8 @@ export interface TrustReport {
   checks: Check[];
   card: any;
   endpoint: string | null;
+  /** The card's paid MCP endpoint (services entry named "MCP"), if it advertises one. */
+  mcpEndpoint?: string | null;
   agentWallet: string | null;
 }
 
@@ -108,7 +110,10 @@ export function assessTrust(agent: AgentRecord, cardBytes: Uint8Array | null, ba
   const x402 = (card?.services ?? []).find((s: any) => s?.name === "x402")?.endpoint ?? null;
   add("card advertises an x402 endpoint", typeof x402 === "string" && /^https?:\/\//.test(x402) && card?.x402Support === true, x402 ?? "none");
 
-  return { ok: checks.every((c) => c.ok), checks, card, endpoint: x402, agentWallet: wallet };
+  const mcpService = (card?.services ?? []).find((s: any) => typeof s?.name === "string" && s.name.toLowerCase() === "mcp")?.endpoint;
+  const mcpEndpoint = typeof mcpService === "string" && /^https?:\/\//.test(mcpService) ? mcpService : null;
+
+  return { ok: checks.every((c) => c.ok), checks, card, endpoint: x402, mcpEndpoint, agentWallet: wallet };
 }
 
 /** The agent's on-chain record, from the registry indexer only (the seller is not contacted). */

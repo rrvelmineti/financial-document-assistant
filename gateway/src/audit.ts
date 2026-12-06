@@ -43,7 +43,8 @@ export interface AuditRecord {
   started_at: string;
   finished_at: string;
   agent: { name: string; network: string; token_address: string | null; agent_id: string | null; endpoint: string };
-  request: { question: string; question_sha256: string; document_ids: number[] | null };
+  /** `transport` and `tool` are set only on MCP calls; HTTP records are unchanged. */
+  request: { question: string; question_sha256: string; document_ids: number[] | null; transport?: "mcp"; tool?: string };
   result: {
     status: string;
     billable: boolean;

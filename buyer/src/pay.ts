@@ -57,12 +57,17 @@ export function refuse(offer: Offer, rules: Rules): string | null {
   return null;
 }
 
+/** Which of the card's paid endpoints is being paid: the HTTP x402 route or the MCP tool endpoint. */
+export type Via = "x402" | "mcp";
+
 /** Why paying `offer` at `endpoint` is refused, given what the registry says serves that endpoint. */
-export function vetOffer(offer: Offer, endpoint: string, seller: RegisteredSeller | null, limits: Limits): string | null {
-  if (!seller) return `${endpoint} is not the x402 endpoint of any agent in the Concordium Agent Registry`;
+export function vetOffer(offer: Offer, endpoint: string, seller: RegisteredSeller | null, limits: Limits, via: Via = "x402"): string | null {
+  const kind = via === "mcp" ? "MCP" : "x402";
+  if (!seller) return `${endpoint} is not the ${kind} endpoint of any agent in the Concordium Agent Registry`;
   const { report, agent } = seller;
-  if (!report.endpoint || !sameEndpoint(report.endpoint, endpoint)) {
-    return `agent ${agent.token_id} advertises ${report.endpoint ?? "no x402 endpoint"}, not ${endpoint}`;
+  const advertised = via === "mcp" ? report.mcpEndpoint : report.endpoint;
+  if (!advertised || !sameEndpoint(advertised, endpoint)) {
+    return `agent ${agent.token_id} advertises ${advertised ?? `no ${kind} endpoint`}, not ${endpoint}`;
   }
   if (!report.ok) return `agent ${agent.token_id} fails the trust checks: ${report.checks.filter((c) => !c.ok).map((c) => c.name).join("; ")}`;
   if (!report.agentWallet) return `agent ${agent.token_id} has no agentWallet on chain`;
@@ -72,11 +77,11 @@ export function vetOffer(offer: Offer, endpoint: string, seller: RegisteredSelle
 /** Finds the registered agent that serves an x402 endpoint, or null. See registry.findSellerByEndpoint. */
 export type SellerLookup = (endpoint: string) => Promise<RegisteredSeller | null>;
 
-/** A lookup that knows only sellers already verified (e.g. the one found in steps 1 to 3 of the demo). */
+/** A lookup that knows only sellers already verified (e.g. the one found in steps 1 to 3 of the demo), by their HTTP or MCP endpoint. */
 export const knownSellers =
   (...sellers: RegisteredSeller[]): SellerLookup =>
   async (endpoint) =>
-    sellers.find((s) => s.report.endpoint && sameEndpoint(s.report.endpoint, endpoint)) ?? null;
+    sellers.find((s) => [s.report.endpoint, s.report.mcpEndpoint].some((e) => e && sameEndpoint(e, endpoint))) ?? null;
 
 /** Thrown when the buyer refuses an offer. Nothing was signed. */
 export class PaymentRefused extends Error {
