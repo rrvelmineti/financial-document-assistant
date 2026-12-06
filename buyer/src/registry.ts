@@ -111,10 +111,20 @@ export function assessTrust(agent: AgentRecord, cardBytes: Uint8Array | null, ba
   return { ok: checks.every((c) => c.ok), checks, card, endpoint: x402, agentWallet: wallet };
 }
 
-/** Resolve an agent by token address and run every trust check against live data. */
-export async function verifyAgent(tokenAddress: string, fetchImpl: typeof fetch = fetch): Promise<{ agent: AgentRecord; report: TrustReport }> {
+/** The agent's on-chain record, from the registry indexer only (the seller is not contacted). */
+export async function lookupAgent(tokenAddress: string): Promise<AgentRecord> {
   const agent = await mcp<AgentRecord>("agent_by_token_address", { token_address: tokenAddress });
   if (!agent) throw new Error(`No agent with token address ${tokenAddress}.`);
+  return agent;
+}
+
+/** Run every trust check against live data. Pass `known` to reuse a record from lookupAgent. */
+export async function verifyAgent(
+  tokenAddress: string,
+  fetchImpl: typeof fetch = fetch,
+  known?: AgentRecord,
+): Promise<{ agent: AgentRecord; report: TrustReport }> {
+  const agent = known ?? (await lookupAgent(tokenAddress));
   let cardBytes: Uint8Array | null = null;
   if (agent.agent_uri) {
     const r = await fetchImpl(agent.agent_uri, { cache: "no-store", signal: AbortSignal.timeout(20_000) }).catch(() => null);

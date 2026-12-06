@@ -2,13 +2,21 @@
 # New > Blueprint > pick this repo and the concordium-hackathon branch. Render asks for every
 # `sync: false` value; secrets never live in the repo. See docs/TESTNET-SETUP.md for the full order.
 #
-# Plans: free web services sleep after 15 minutes and take ~50 s to wake, longer than an x402
-# payment's validity window, so the demo uses Starter for the three services. Switch to free if you
-# keep them warm another way.
+# Plans: the three web services run on free during the build. Free web services sleep after 15 minutes and take
+# ~50 s to wake, so the buyer (npm run demo / npm run ask) first calls /health on the gateway, engine and
+# facilitator and waits for all three before it requests the 402 and signs a payment, and the gateway
+# gives the engine and the facilitator 90 s (ENGINE_TIMEOUT_MS, FACILITATOR_TIMEOUT_MS) to answer.
+# Before recording and submission, move the three services to starter, and back to free after judging:
+# see "Switching plans" in docs/TESTNET-SETUP.md.
+#
+# The database is paid: Render allows one free Postgres per workspace and ours is already used.
+# 0.1c-256mb is the smallest paid plan ($6/month, prorated); a 1 GB disk ($0.30/month) holds the index
+# and the audit log. Delete it after judging (11 December): see docs/TESTNET-SETUP.md.
 
 databases:
   - name: verifiedanswers-db
-    plan: free
+    plan: 0.1c-256mb                   # smallest paid plan; the workspace's one free Postgres is taken
+    diskSizeGB: 1                      # 1 or a multiple of 5; the plan's default is 15 GB at $0.30/GB a month
     databaseName: verifiedanswers
     user: verifiedanswers
 
@@ -17,7 +25,7 @@ services:
   - type: web
     name: verifiedanswers-engine
     runtime: python
-    plan: starter
+    plan: free
     buildCommand: pip install -r backend/requirements.txt
     startCommand: python backend/seed.py && uvicorn app.main:create_app --factory --app-dir backend --host 0.0.0.0 --port $PORT
     healthCheckPath: /api/health
@@ -41,7 +49,7 @@ services:
   - type: web
     name: verifiedanswers-facilitator
     runtime: node
-    plan: starter
+    plan: free
     rootDir: facilitator
     buildCommand: npm ci && npm run build
     startCommand: npm start
@@ -64,7 +72,7 @@ services:
   - type: web
     name: verifiedanswers-gateway
     runtime: node
-    plan: starter
+    plan: free
     rootDir: gateway
     buildCommand: npm ci && npm run build
     startCommand: npm start

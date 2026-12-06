@@ -16,6 +16,7 @@ else console.warn(`[gateway] no agent card at ${config.agentCardPath}; run npm r
 
 const facilitator = new HTTPFacilitatorClient({
   url: config.facilitatorUrl,
+  timeoutMs: config.facilitatorTimeoutMs, // covers a sleeping free-plan facilitator waking up
   ...(config.facilitatorToken && {
     createAuthHeaders: async () => {
       const headers = { Authorization: `Bearer ${config.facilitatorToken}` };

@@ -56,6 +56,7 @@ const engineFetch = (async (_url: string, init: RequestInit) => {
 const config: Config = {
   port: 0, publicUrl: "http://gateway.test", engineUrl: "http://engine.test", internalApiKey: "k", facilitatorUrl: "http://fac.test",
   facilitatorToken: "", network: NETWORK, sellerAddress: SELLER, priceAmount: "50000", priceAsset: "CCD", maxTimeoutSeconds: 120,
+  engineTimeoutMs: 90_000, facilitatorTimeoutMs: 90_000,
   databaseUrl: "", agentCardPath: "", agentTokenAddress: "ccd:test/cis-2:abc", agentId: "42",
 };
 
