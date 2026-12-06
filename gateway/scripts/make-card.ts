@@ -1,0 +1,95 @@
+/**
+ * Step 2: build the Agent Card (ERC-8004 registration file + A2A v1 card + Concordium badge) and
+ * write it to gateway/agent-card.json, which the gateway serves byte for byte.
+ *
+ *   PUBLIC_URL=... SELLER_ADDRESS=... AGENT_ID=<token id> npm run make-card
+ *
+ * The Concordium-specific blocks (badge extension, registrations, CAIP ids) come from the hosted
+ * MCP's build_agent_card, so they match what the badge checker expects. We add the ERC-8004 fields
+ * and our payment extensions, then commit + deploy the file and run `npm run pin`.
+ */
+import { writeFileSync } from "node:fs";
+import { resolve } from "node:path";
+import { sha256Hex } from "../src/audit.js";
+import { CAIP2, cardUrl, env, mcp } from "./lib.js";
+
+const publicUrl = env("PUBLIC_URL").replace(/\/$/, "");
+const owner = env("SELLER_ADDRESS");
+const agentId = env("AGENT_ID");
+const priceAmount = process.env.PRICE_AMOUNT || "50000";
+const priceAsset = process.env.PRICE_ASSET || "CCD";
+const agentUri = cardUrl(publicUrl);
+
+const description =
+  "Answers questions about public US federal financial reports (FDIC 2024 annual report financial section, SEC FY2025 agency financial report, " +
+  "FY2025 Financial Report of the US Government). Every answer is checked before it is sold: each quote must appear word for word in the cited " +
+  "page and every figure must appear in the cited text. Buyers pay over x402 on Concordium only when that check passes; withheld and not-found " +
+  "answers are free. Every request writes a hash-chained audit record (EU AI Act Article 12 style).";
+
+const built = await mcp<{ agent_card_json: string; token_address: string }>("build_agent_card", {
+  name: "VerifiedAnswers",
+  description,
+  agent_uri: agentUri,
+  owner_account: owner,
+  token_id: agentId,
+  version: "1.0.0",
+  skills: [
+    {
+      id: "verified-financial-answer",
+      name: "Verified financial answer",
+      description: "Answer a question from the indexed financial reports with page-level citations; charged only if every quote and figure is verified.",
+      tags: ["finance", "verification", "citations", "x402", "pay-on-verify"],
+      examples: ["What was the FDIC's net income in 2024?", "What was the US government's net cost of operations in FY2025?"],
+    },
+  ],
+});
+
+const card = JSON.parse(built.agent_card_json);
+const askUrl = `${publicUrl}/ask`;
+
+card.type = "https://eips.ethereum.org/EIPS/eip-8004#registration-v1";
+card.provider = { organization: "VerifiedAnswers", url: publicUrl };
+card.documentationUrl = `${publicUrl}/`;
+card.services = [
+  { name: "x402", endpoint: askUrl, version: "2" },
+  { name: "agent-card", endpoint: agentUri, version: "1.0" },
+  { name: "audit-log", endpoint: `${publicUrl}/audit/head`, version: "1" },
+];
+card.x402Support = true;
+card.active = true;
+card.capabilities.extensions.push(
+  {
+    uri: "https://github.com/google-a2a/a2a-x402/v0.1",
+    description: "Payments over x402 (exact scheme) on Concordium, fees sponsored by the seller's facilitator.",
+    required: true,
+    params: { network: CAIP2, scheme: "exact", asset: priceAsset, amount: priceAmount, payTo: owner, endpoint: askUrl },
+  },
+  {
+    uri: `${publicUrl}/extensions/pay-on-verify/v1`,
+    description: "Pay on verify: the x402 payment is settled only when the answer passes the quote-and-figure verifier.",
+    required: false,
+    params: {
+      verifier: "quote-and-figure/1",
+      billable: "status == answered and no citation rejected",
+      free: ["unverified (withheld)", "not_found", "no_ai", "error"],
+      price: { amount: priceAmount, asset: priceAsset, decimals: 6 },
+      audit: { head: `${publicUrl}/audit/head`, record: `${publicUrl}/audit/{audit_id}` },
+    },
+  },
+);
+
+// Final pass through Concordium's own badge tool, so the badge block is exactly in the form its
+// checker expects (it keeps our fields and extensions). We write its output byte for byte.
+const badged = await mcp<{ agent_card_json: string; metadata_hash_hex: string }>("build_agent_badge", {
+  card_json: JSON.stringify(card, null, 2),
+  owner_account: owner,
+  token_id: agentId,
+});
+const bytes = Buffer.from(badged.agent_card_json);
+if (sha256Hex(bytes) !== badged.metadata_hash_hex) throw new Error("Hash mismatch between our bytes and build_agent_badge's hash.");
+const out = resolve("agent-card.json");
+writeFileSync(out, bytes);
+console.log(`Wrote ${out}`);
+console.log(`  badge (token address): ${built.token_address}`);
+console.log(`  sha256: ${sha256Hex(bytes)}`);
+console.log("Next: commit and deploy the gateway with this file, then run npm run pin.");

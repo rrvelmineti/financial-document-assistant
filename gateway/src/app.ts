@@ -133,6 +133,21 @@ export function createApp({ config, facilitator, audit, engineFetch = fetch, age
     res.setHeader("Cache-Control", "public, max-age=60");
     res.end(agentCard); // raw bytes: the on-chain metadata_hash is the SHA-256 of exactly these bytes
   };
+  // The spec behind the card's pay-on-verify extension URI.
+  app.get("/extensions/pay-on-verify/v1", (_req, res) => {
+    res.json({
+      uri: `${config.publicUrl}/extensions/pay-on-verify/v1`,
+      title: "Pay on verify (x402)",
+      summary:
+        "The buyer signs an x402 payment up front. The seller verifies it, produces the answer, and settles the payment only if the answer " +
+        "passed verification. Otherwise settlement is skipped: the signed transaction is never submitted, expires unused, and the buyer pays nothing.",
+      billable: "status == 'answered' and every citation verified (quote found verbatim in the cited passage; every figure in the answer present in the cited text)",
+      free: ["unverified (answer withheld)", "not_found", "no_ai", "error", "engine unavailable"],
+      response_fields: { billable: "boolean", charge: "{amount, asset}", billing_reason: "string", audit_id: "uuid" },
+      receipt: "PAYMENT-RESPONSE header: transaction hash when charged, empty transaction when not charged",
+      audit: { head: `${config.publicUrl}/audit/head`, record: `${config.publicUrl}/audit/{audit_id}`, chain: "record_hash = sha256(prev_hash + canonical_json(record))" },
+    });
+  });
   app.get("/.well-known/agent-card.json", sendCard);
   app.get("/agent-card.json", sendCard);
 
