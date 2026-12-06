@@ -100,9 +100,10 @@ Integrity comes from the append-only table and the hash chain. For retention of 
 2. **0:20–0:50, the seller.** Show the gateway root, the Agent Card with the badge, and the badge-check URL returning `badge_valid: true`. Show the `register` and `setAgentURI` transactions on CCDExplorer.
 3. **0:50–2:10, `npm run demo`.**
    - Discovery through the MCP, and every trust check passing.
-   - Question 1 (DIF net income): verified answer with page citations, charged 0.05 CCD; the settlement link and the balance drop.
-   - Question 2: the same.
-   - Question 3 (Apple revenue): not in the documents. Free, the balance is unchanged, and "our signed transaction was never submitted".
+   - Question 1 (US budget deficit FY2025): verified answer with page citations, charged 0.05 CCD; the settlement link and the balance drop.
+   - Questions 2–4 (gross costs, debt-to-GDP, consolidation entities): the same.
+   - Question 5 (Apple revenue): not in the documents. Free, the balance is unchanged, and "our signed transaction was never submitted".
+   - The questions and their three-run stability check are in `docs/DEMO-QUESTIONS.md`.
 4. **2:10–2:40, accountability.** Open one `/audit/<id>` record and run `npm run audit:verify` (chain intact). Mention the append-only trigger.
 5. **2:40–3:00, path to mainnet** (below).
 

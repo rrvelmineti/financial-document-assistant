@@ -6,7 +6,7 @@
  *   4. ask questions, paying over x402 only for verified answers,
  *   5. prove it: on-chain balance before/after, the settlement transaction, and the audit record.
  *
- *   npm run demo                         three questions: two answerable, one not in the documents
+ *   npm run demo                         five questions: four verified, one not in the documents
  *   npm run ask -- "your question"       one question
  *
  * Env: BUYER_ADDRESS + BUYER_PRIVATE_KEY (or BUYER_WALLET_FILE); optional AGENT_TOKEN_ADDRESS
@@ -22,9 +22,12 @@ import { type AgentRecord, lookupAgent, mcp, searchAgents, TESTNET_CAIP2, verify
 import { balanceReader, buyerAccount, ccd } from "./wallet.js";
 import { servicesToWake, wakeServices, warmupTimeoutMs } from "./warmup.js";
 
+// Stable under the strict verifier: four verified, one not in the documents (docs/DEMO-QUESTIONS.md).
 const DEMO_QUESTIONS = [
-  "What was the Deposit Insurance Fund's net income for 2024?",
   "What was the U.S. government's budget deficit for fiscal year 2025?",
+  "What were the U.S. government's gross costs in FY 2025?",
+  "What was the debt-to-GDP ratio at the end of FY 2025?",
+  "How many federal consolidation entities provided financial information for the FY 2025 Financial Report?",
   "What was Apple's total revenue in fiscal year 2025?",
 ];
 
