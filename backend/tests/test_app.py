@@ -33,6 +33,9 @@ class AppTestCase(unittest.TestCase):
 
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
+        # Registered first, so it runs last: after tearDown and after every cleanup a test adds (such as
+        # disposing a Store's engine). Windows cannot delete a SQLite file that a connection still holds.
+        self.addCleanup(self.tmp.cleanup)
         env = {"DATA_DIR": self.tmp.name, "GEMINI_API_KEY": "test-key", "GEMINI_MODEL": "test-model",
                "EMBEDDER": "hashing"}
         if os.environ.get("TEST_DATABASE_URL"):
@@ -46,7 +49,6 @@ class AppTestCase(unittest.TestCase):
     def tearDown(self):
         if hasattr(self, "client"):
             self.client.app.state.store.engine.dispose()
-        self.tmp.cleanup()
 
     def client_with(self, *answers):
         self.opener = fake_gemini(*answers)
