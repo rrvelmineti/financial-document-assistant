@@ -68,6 +68,8 @@ export interface AuditStore {
   get(id: string): Promise<StoredAudit | null>;
   head(): Promise<{ seq: number; record_hash: string } | null>;
   list(afterSeq: number, limit: number): Promise<StoredAudit[]>;
+  /** The newest `limit` records, newest first. */
+  latest(limit: number): Promise<StoredAudit[]>;
   close(): Promise<void>;
 }
 
@@ -122,6 +124,9 @@ export class MemoryAuditStore implements AuditStore {
   }
   async list(afterSeq: number, limit: number) {
     return this.rows.filter((r) => r.seq > afterSeq).slice(0, limit);
+  }
+  async latest(limit: number) {
+    return this.rows.slice(-limit).reverse();
   }
   async close() {}
 }
@@ -183,6 +188,11 @@ export class PgAuditStore implements AuditStore {
       "SELECT seq, id, record_json, prev_hash, record_hash FROM audit_records WHERE seq > $1 ORDER BY seq LIMIT $2",
       [afterSeq, limit],
     );
+    return r.rows.map(PgAuditStore.row);
+  }
+
+  async latest(limit: number) {
+    const r = await this.pool.query("SELECT seq, id, record_json, prev_hash, record_hash FROM audit_records ORDER BY seq DESC LIMIT $1", [limit]);
     return r.rows.map(PgAuditStore.row);
   }
 

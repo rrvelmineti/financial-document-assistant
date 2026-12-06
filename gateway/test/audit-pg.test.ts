@@ -38,6 +38,7 @@ describe.skipIf(!url)("PgAuditStore", () => {
     expect(rows).toHaveLength(20);
     expect(verifyChain(rows).ok).toBe(true);
     expect((await store.head())!.record_hash).toBe(rows.at(-1)!.record_hash);
+    expect((await store.latest(3)).map((r) => r.seq)).toEqual(rows.slice(-3).reverse().map((r) => r.seq));
     expect((await store.get(ids[3]))!.record.id).toBe(ids[3]);
     expect(await store.get("not-a-uuid")).toBeNull();
   });

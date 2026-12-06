@@ -26,13 +26,25 @@ export function grpcClient(network: string): ConcordiumGRPCNodeClient {
   return new ConcordiumGRPCNodeClient(host, port, credentials.createSsl(), { timeout: 20_000 });
 }
 
-/** Balance in microCCD, or null if the node cannot be reached. */
+export const WALLET_PROXY_URL = (process.env.CCD_WALLET_PROXY_URL || "https://wallet-proxy.testnet.concordium.com").replace(/\/+$/, "");
+
+/**
+ * Balance in microCCD from the node over gRPC, or, where port 20000 cannot be reached (e.g. behind an
+ * HTTPS-only proxy), from the Concordium wallet-proxy over HTTPS. Null if neither answers.
+ */
 export async function balance(client: ConcordiumGRPCNodeClient, address: string): Promise<bigint | null> {
   try {
     const info = await client.getAccountInfo(AccountAddress.fromBase58(address));
     return info.accountAmount.microCcdAmount;
   } catch {
-    return null;
+    try {
+      const res = await fetch(`${WALLET_PROXY_URL}/v0/accBalance/${address}`, { signal: AbortSignal.timeout(15_000) });
+      const body = (await res.json()) as { currentBalance?: { accountAmount?: string } };
+      const amount = body.currentBalance?.accountAmount;
+      return res.ok && amount && /^\d+$/.test(amount) ? BigInt(amount) : null;
+    } catch {
+      return null;
+    }
   }
 }
 

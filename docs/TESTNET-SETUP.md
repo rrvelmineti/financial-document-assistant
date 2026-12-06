@@ -158,6 +158,19 @@ export ENGINE_URL=https://<engine> FACILITATOR_URL=https://<facilitator>
 
 Expect a verified answer to cost exactly 0.05 CCD (fees are sponsored) and a not-found or withheld answer to cost nothing.
 
+### Negative test: sellers the buyer must refuse
+
+```bash
+npm run demo -- --negative
+```
+
+runs the demo and then a step 6 with two fake sellers. Each answers with a valid-looking x402 402, and the buyer must refuse it after reading the offer and before its key signs anything:
+
+- **a)** a local endpoint that is not in the Agent Registry. The buyer searches the registry for the endpoint's host and finds no agent whose card is at that origin and advertises that endpoint.
+- **b)** the registered agent's own endpoint, answered by an impostor asking to be paid to another account. This is simulated: the buyer's request for the registered `/ask` URL is routed to a local fake, as a hijacked DNS entry or a compromised proxy would do. The registry lookup and trust checks are real. The buyer refuses because `payTo` is not the on-chain `agentWallet`.
+
+The step prints the signatures made with the buyer's key (0), the signed payments the fakes received (0), and the buyer's balance before and after (unchanged), and exits non-zero if any of these fail. `npm run negative` runs only this step. Balances come from the node over gRPC, or from the wallet-proxy over HTTPS where port 20000 is blocked.
+
 ## 5. Check the audit log
 
 ```bash

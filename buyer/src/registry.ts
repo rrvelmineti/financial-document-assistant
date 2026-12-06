@@ -133,3 +133,72 @@ export async function verifyAgent(
   const badge = await mcp<BadgeVerdict>("check_badge", { id: tokenAddress }).catch(() => null);
   return { agent, report: assessTrust(agent, cardBytes, badge, tokenAddress) };
 }
+
+export interface RegisteredSeller {
+  tokenAddress: string;
+  agent: AgentRecord;
+  report: TrustReport;
+}
+
+export interface EndpointLookupDeps {
+  searchAgents?: (query: string) => Promise<AgentRecord[]>;
+  tokenAddressOf?: (agent: AgentRecord) => Promise<string>;
+  verify?: (tokenAddress: string, agent: AgentRecord) => Promise<TrustReport>;
+  /** Told how many registered agents were searched and how many were at the endpoint's origin. */
+  onSearch?: (endpoint: string, found: number, sameOrigin: number) => void;
+}
+
+/** The same endpoint, ignoring a trailing slash, the query, the fragment and host-name case. */
+export function sameEndpoint(a: string, b: string): boolean {
+  try {
+    const x = new URL(a);
+    const y = new URL(b);
+    return x.origin === y.origin && x.pathname.replace(/\/+$/, "") === y.pathname.replace(/\/+$/, "");
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Which agent in the Concordium Agent Registry serves this x402 endpoint, if any.
+ *
+ * The registry indexes agents by agent_uri, so the buyer searches for the endpoint's host name, keeps the active
+ * agents whose agent card is served from the endpoint's exact origin (scheme, host and port), runs every trust
+ * check on each, and returns the one whose verified card advertises exactly this endpoint. Anything else is
+ * treated as unregistered: an endpoint whose card lives on another origin is refused rather than guessed at.
+ * Prefers an agent that passes every trust check; returns one that fails only if no other matches (so the
+ * refusal can say why).
+ */
+export async function findSellerByEndpoint(endpoint: string, deps: EndpointLookupDeps = {}): Promise<RegisteredSeller | null> {
+  const {
+    searchAgents: search = searchAgents,
+    tokenAddressOf = async (a: AgentRecord) =>
+      a.token_address ?? (await mcp<{ token_address: string }>("token_address", { contract_index: 12802, token_id: String(a.token_id) })).token_address,
+    verify = async (tokenAddress: string, agent: AgentRecord) => (await verifyAgent(tokenAddress, fetch, agent)).report,
+    onSearch,
+  } = deps;
+  let url: URL;
+  try {
+    url = new URL(endpoint);
+  } catch {
+    return null;
+  }
+  const agents = await search(url.hostname);
+  const local = agents.filter((a) => {
+    try {
+      return a.status === "Active" && a.agent_uri !== null && new URL(a.agent_uri).origin === url.origin;
+    } catch {
+      return false;
+    }
+  });
+  onSearch?.(endpoint, agents.length, local.length);
+  let fallback: RegisteredSeller | null = null;
+  for (const agent of local) {
+    const tokenAddress = await tokenAddressOf(agent);
+    const report = await verify(tokenAddress, agent);
+    if (!report.endpoint || !sameEndpoint(report.endpoint, endpoint)) continue;
+    if (report.ok) return { tokenAddress, agent, report };
+    fallback ??= { tokenAddress, agent, report };
+  }
+  return fallback;
+}

@@ -10,6 +10,7 @@
   "scripts": {
     "demo": "tsx src/demo.ts",
     "ask": "tsx src/demo.ts --ask",
+    "negative": "tsx src/demo.ts --negative-only",
     "test": "vitest run",
     "typecheck": "tsc -p tsconfig.json --noEmit"
   },

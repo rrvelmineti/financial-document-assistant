@@ -4,9 +4,12 @@
  *   2. wake the seller's gateway, engine and facilitator (free Render services sleep) before anything is signed,
  *   3. check the Verified by Concordium badge and the on-chain card hash,
  *   4. ask questions, paying over x402 only for verified answers,
- *   5. prove it: on-chain balance before/after, the settlement transaction, and the audit record.
+ *   5. prove it: on-chain balance before/after, the settlement transaction, and the audit record;
+ *   6. optional negative test: two fake sellers the buyer must refuse before signing anything.
  *
  *   npm run demo                         three questions: two answerable, one not in the documents
+ *   npm run demo -- --negative           the same, then the negative test
+ *   npm run negative                     only the negative test (steps 1 to 3 run quietly to find the agent)
  *   npm run ask -- "your question"       one question
  *
  * Env: BUYER_ADDRESS + BUYER_PRIVATE_KEY (or BUYER_WALLET_FILE); optional AGENT_TOKEN_ADDRESS
@@ -16,8 +19,9 @@
 import { createHash } from "node:crypto";
 import { decodePaymentResponseHeader } from "@x402/fetch";
 import { getExplorerTxUrl } from "@x402/concordium";
-import { payingFetch, type Offer } from "./pay.js";
-import { type AgentRecord, lookupAgent, mcp, searchAgents, TESTNET_CAIP2, verifyAgent, type TrustReport } from "./registry.js";
+import { startFakeSeller, hijack } from "./fake-seller.js";
+import { countingSigner, knownSellers, type Limits, type Offer, PaymentRefused, payingFetch } from "./pay.js";
+import { type AgentRecord, findSellerByEndpoint, lookupAgent, mcp, type RegisteredSeller, searchAgents, TESTNET_CAIP2, verifyAgent } from "./registry.js";
 import { balance, buyerAccount, ccd, grpcClient } from "./wallet.js";
 import { servicesToWake, wakeServices, warmupTimeoutMs } from "./warmup.js";
 
@@ -35,8 +39,13 @@ const step = (n: number, s: string) => console.log(`\n${bold(`${n}. ${s}`)}`);
 
 const network = process.env.NETWORK || TESTNET_CAIP2;
 const maxAmount = BigInt(process.env.MAX_PRICE_MICROCCD || "100000"); // 0.1 CCD budget per answer
-const argv = process.argv.slice(2);
+const args = process.argv.slice(2);
+const negative = args.includes("--negative") || args.includes("--negative-only") || process.env.NEGATIVE_TEST === "1";
+const negativeOnly = args.includes("--negative-only");
+const argv = args.filter((a) => a !== "--negative" && a !== "--negative-only");
 const askIndex = argv.indexOf("--ask");
+/** The impostor's account in the negative test. Never paid: the buyer refuses before signing. */
+const IMPOSTOR = process.env.IMPOSTOR_ADDRESS || "4nkWEqH5534jL4LkSQAuL6zZdZugaU171DXqVvWB7uHbecuYS6";
 const questions = askIndex >= 0 ? [argv.slice(askIndex + 1).join(" ")].filter(Boolean) : DEMO_QUESTIONS;
 
 /** Candidate sellers from the registry alone: nothing is fetched from the seller yet. */
@@ -85,7 +94,7 @@ async function wake(url: string) {
 }
 
 /** The first candidate that passes every trust check (or the one named in AGENT_TOKEN_ADDRESS). */
-async function trustSeller(given: boolean, candidates: Array<{ tokenAddress: string; agent: AgentRecord }>): Promise<{ tokenAddress: string; report: TrustReport }> {
+async function trustSeller(given: boolean, candidates: Array<{ tokenAddress: string; agent: AgentRecord }>): Promise<RegisteredSeller> {
   let wakeError: unknown = null;
   for (const { tokenAddress, agent } of candidates) {
     try {
@@ -97,7 +106,7 @@ async function trustSeller(given: boolean, candidates: Array<{ tokenAddress: str
       continue;
     }
     const { report } = await verifyAgent(tokenAddress, fetch, agent);
-    if (report.ok || given) return { tokenAddress, report };
+    if (report.ok || given) return { tokenAddress, agent, report };
     console.log(dim(`   token ${agent.token_id} failed the trust checks; trying the next candidate`));
   }
   throw wakeError ?? new Error("No trustworthy VerifiedAnswers agent found in the registry.");
@@ -106,6 +115,15 @@ async function trustSeller(given: boolean, candidates: Array<{ tokenAddress: str
 async function main() {
   const account = buyerAccount();
   const grpc = grpcClient(network);
+  const limits: Limits = { network, asset: "CCD", maxAmount };
+
+  if (negativeOnly) {
+    const { given, candidates } = await discover();
+    if (candidates[0].agent.agent_uri && warmupMs) await wake(candidates[0].agent.agent_uri);
+    const seller = await trustSeller(given, candidates);
+    if (!seller.report.ok) throw new Error(`Agent ${seller.agent.token_id} failed the trust checks; the negative test needs a trusted agent.`);
+    return void (await negativeTest(account, grpc, limits, seller, 6));
+  }
 
   step(1, "Discover the seller in the Concordium Agent Registry (CIS-8004, via the hosted MCP)");
   const { given, candidates } = await discover();
@@ -124,7 +142,8 @@ async function main() {
   }
 
   step(3, `Check the "Verified by Concordium" badge before paying anyone`);
-  const { tokenAddress, report } = await trustSeller(given, candidates);
+  const seller = await trustSeller(given, candidates);
+  const { tokenAddress, report } = seller;
   for (const c of report.checks) console.log(`   ${c.ok ? green("✓") : red("✗")} ${c.name} ${dim(c.detail)}`);
   if (!report.ok) {
     console.log(red("\n   Not trusted: refusing to pay this agent."));
@@ -132,8 +151,10 @@ async function main() {
   }
   console.log(green(`   Trusted. Badge: https://agent-registry-mcp.concordium.com/v1/check-badge/${tokenAddress}?network=testnet`));
 
-  const pay = payingFetch(account, { network, asset: "CCD", payTo: report.agentWallet!, maxAmount }, (offer: Offer) => {
-    console.log(dim(`   x402 offer: ${offer.amount} ${offer.asset} to ${offer.payTo} on ${offer.network}; signing a sponsored transfer (not submitted by us)`));
+  // Pays only the endpoint verified above, only to its on-chain agentWallet; anything else is refused before signing.
+  const pay = payingFetch(account, limits, knownSellers(seller), {
+    onOffer: (offer: Offer) =>
+      console.log(dim(`   x402 offer: ${offer.amount} ${offer.asset} to ${offer.payTo} on ${offer.network}; signing a sponsored transfer (not submitted by us)`)),
   });
 
   await wake(report.endpoint!); // the paid endpoint's services, in case they differ from the card's host
@@ -146,7 +167,12 @@ async function main() {
   for (const question of questions) {
     console.log(`\n   ${bold("Q:")} ${question}`);
     const before = await balance(grpc, account.address);
-    const res = await pay(report.endpoint!, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ question }) });
+    const res = await pay(report.endpoint!, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ question }) }).catch((error) => {
+      if (!(error instanceof PaymentRefused)) throw error;
+      console.log(red(`   ${error.message}`));
+      return null;
+    });
+    if (!res) continue;
     const body = (await res.json().catch(() => ({}))) as any;
     if (!res.ok) {
       console.log(red(`   HTTP ${res.status}: ${body.error ?? JSON.stringify(body)}`));
@@ -178,6 +204,68 @@ async function main() {
   const end = await balance(grpc, account.address);
   console.log(`   asked ${questions.length}, paid for verified answers: ${ccd(paid)}; balance ${ccd(start)} → ${ccd(end)}`);
   console.log(dim("   Fees were sponsored by the seller's facilitator: the buyer spends only the price of verified answers."));
+
+  if (negative) await negativeTest(account, grpc, limits, seller, 6);
+}
+
+/**
+ * Step 6 (optional): two fake sellers that answer with a valid-looking x402 402. The buyer must refuse both
+ * after reading the offer and before its key signs anything, and its balance must not move.
+ *   a) an endpoint that is not in the Agent Registry at all;
+ *   b) the registered agent's own endpoint answered by an impostor asking to be paid to another account
+ *      (simulated: the buyer's request for that URL is routed to a local fake, as a hijacked DNS entry or a
+ *      compromised proxy would do). The registry lookup and trust checks are real and live.
+ */
+async function negativeTest(account: ReturnType<typeof buyerAccount>, grpc: ReturnType<typeof grpcClient>, limits: Limits, seller: RegisteredSeller, n: number) {
+  step(n, "Negative test: two sellers the buyer must refuse before signing anything");
+  const signer = countingSigner(account.signer);
+  const buyer = { address: account.address, signer };
+  const request = { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ question: questions[0] ?? DEMO_QUESTIONS[0] }) };
+  const onOffer = (o: Offer, url: string) => console.log(`   HTTP 402 from ${url}: pay ${o.asset === "CCD" && /^\d+$/.test(o.amount) ? ccd(BigInt(o.amount)) : `${o.amount} ${o.asset}`} to ${o.payTo}`);
+  const onSeller = (s: RegisteredSeller | null) =>
+    console.log(dim(s ? `   registry: agent ${s.agent.token_id} serves this endpoint; trust checks ${s.report.ok ? "pass" : "FAIL"}; on-chain agentWallet ${s.report.agentWallet}` : "   registry: no registered agent serves this endpoint"));
+  const lookup = (url: string) =>
+    findSellerByEndpoint(url, {
+      onSearch: (u, found, sameOrigin) => console.log(dim(`   registry: search_agents("${new URL(u).hostname}") → ${found} active agent(s), ${sameOrigin} with a card at ${new URL(u).origin}`)),
+    });
+
+  const start = await balance(grpc, account.address);
+  console.log(`   buyer balance: ${ccd(start)}`);
+
+  const fakeA = await startFakeSeller({ payTo: IMPOSTOR, network });
+  const fakeB = await startFakeSeller({ payTo: IMPOSTOR, network });
+  const registered = seller.report.endpoint!;
+  const outcomes: boolean[] = [];
+  const expectRefusal = async (attempt: Promise<Response>) => {
+    try {
+      const res = await attempt;
+      console.log(red(`   ✗ NOT refused: HTTP ${res.status}`));
+      outcomes.push(false);
+    } catch (error) {
+      if (!(error instanceof PaymentRefused)) throw error;
+      console.log(`   ${green("✓ refused before signing:")} ${error.reason}`);
+      outcomes.push(true);
+    }
+  };
+  try {
+    console.log(`\n   ${bold("a)")} A fake seller that is not in the Agent Registry`);
+    await expectRefusal(payingFetch(buyer, limits, lookup, { onOffer, onSeller })(fakeA.url, request));
+
+    console.log(`\n   ${bold("b)")} Registered agent ${seller.agent.token_id}, but its 402 asks to pay ${IMPOSTOR} instead of its agentWallet`);
+    console.log(dim(`   simulated: requests for ${registered} are routed to an impostor at ${fakeB.url} (a hijacked DNS entry or proxy)`));
+    await expectRefusal(payingFetch(buyer, limits, lookup, { onOffer, onSeller, fetchImpl: hijack(registered, fakeB.url) })(registered, request));
+  } finally {
+    await Promise.all([fakeA.close(), fakeB.close()]);
+  }
+
+  const end = await balance(grpc, account.address);
+  const received = fakeA.payments() + fakeB.payments();
+  const unchanged = start !== null && end === start;
+  console.log(`\n   signatures made with the buyer's key: ${signer.signatures()}; signed payments received by the fake sellers: ${received}`);
+  console.log(`   buyer balance: ${ccd(start)} → ${ccd(end)} ${unchanged ? green("(unchanged)") : red(start === null || end === null ? "(could not read)" : "(CHANGED)")}`);
+  const passed = outcomes.length === 2 && outcomes.every(Boolean) && signer.signatures() === 0 && received === 0 && unchanged;
+  console.log(passed ? green("   Negative test passed: both refused before signing, nothing paid.") : red("   Negative test FAILED."));
+  if (!passed) process.exitCode = 1;
 }
 
 main().catch((error) => {

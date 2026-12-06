@@ -1,11 +1,19 @@
 /**
- * Paying over x402 with the buyer's own rules on top of the protocol:
- * pay only the registry's agentWallet, only on the expected network and asset, only up to a budget.
+ * Paying over x402 with the buyer's own rules on top of the protocol. Every rule is checked after the
+ * seller's 402 arrives and BEFORE the buyer's key signs anything:
+ *   - the URL being paid must be the x402 endpoint of an agent in the Concordium Agent Registry,
+ *     and that agent must pass every trust check (card hash pinned on chain, valid badge, ...);
+ *   - payTo must be that agent's on-chain agentWallet;
+ *   - only the expected network and asset, and only up to a budget.
+ * A refusal aborts payment creation inside the x402 client, so no transaction is signed and nothing can be
+ * submitted: the buyer's balance cannot change.
  */
 import type { AccountSigner } from "@concordium/web-sdk";
 import { AccountAddress } from "@concordium/web-sdk";
 import { ExactConcordiumScheme } from "@x402/concordium/exact/client";
+import type { SchemeNetworkClient } from "@x402/core/types";
 import { wrapFetchWithPayment, x402Client } from "@x402/fetch";
+import { type RegisteredSeller, sameEndpoint } from "./registry.js";
 
 export interface Rules {
   network: string;
@@ -14,6 +22,9 @@ export interface Rules {
   /** Largest payment we accept, in the asset's smallest unit. */
   maxAmount: bigint;
 }
+
+/** The rules that do not depend on the seller: payTo comes from the registry, per seller. */
+export type Limits = Omit<Rules, "payTo">;
 
 export interface Offer {
   scheme: string;
@@ -33,14 +44,85 @@ export function refuse(offer: Offer, rules: Rules): string | null {
   return null;
 }
 
-export function payingFetch(account: { address: string; signer: AccountSigner }, rules: Rules, onOffer?: (offer: Offer) => void) {
-  const client = new x402Client()
-    .register("ccd:*", new ExactConcordiumScheme({ accountAddress: AccountAddress.fromBase58(account.address), signer: account.signer }))
-    .setSpendControls({ allowedAssets: [{ network: rules.network as `${string}:${string}`, asset: rules.asset, maxAmountPerPayment: rules.maxAmount.toString() }] })
-    .onBeforePaymentCreation(async ({ selectedRequirements }) => {
-      onOffer?.(selectedRequirements);
-      const reason = refuse(selectedRequirements, rules);
-      return reason ? { abort: true, reason } : undefined;
-    });
-  return wrapFetchWithPayment(fetch, client);
+/** Why paying `offer` at `endpoint` is refused, given what the registry says serves that endpoint. */
+export function vetOffer(offer: Offer, endpoint: string, seller: RegisteredSeller | null, limits: Limits): string | null {
+  if (!seller) return `${endpoint} is not the x402 endpoint of any agent in the Concordium Agent Registry`;
+  const { report, agent } = seller;
+  if (!report.endpoint || !sameEndpoint(report.endpoint, endpoint)) {
+    return `agent ${agent.token_id} advertises ${report.endpoint ?? "no x402 endpoint"}, not ${endpoint}`;
+  }
+  if (!report.ok) return `agent ${agent.token_id} fails the trust checks: ${report.checks.filter((c) => !c.ok).map((c) => c.name).join("; ")}`;
+  if (!report.agentWallet) return `agent ${agent.token_id} has no agentWallet on chain`;
+  return refuse(offer, { ...limits, payTo: report.agentWallet });
+}
+
+/** Finds the registered agent that serves an x402 endpoint, or null. See registry.findSellerByEndpoint. */
+export type SellerLookup = (endpoint: string) => Promise<RegisteredSeller | null>;
+
+/** A lookup that knows only sellers already verified (e.g. the one found in steps 1 to 3 of the demo). */
+export const knownSellers =
+  (...sellers: RegisteredSeller[]): SellerLookup =>
+  async (endpoint) =>
+    sellers.find((s) => s.report.endpoint && sameEndpoint(s.report.endpoint, endpoint)) ?? null;
+
+/** Thrown when the buyer refuses an offer. Nothing was signed. */
+export class PaymentRefused extends Error {
+  constructor(readonly reason: string, readonly offer: Offer) {
+    super(`Refused to pay before signing: ${reason}`);
+    this.name = "PaymentRefused";
+  }
+}
+
+/** Wraps a signer to count the signatures it makes, so the demo and the tests can show none were made. */
+export function countingSigner(signer: AccountSigner): AccountSigner & { signatures: () => number } {
+  let count = 0;
+  return {
+    sign: (digest) => {
+      count++;
+      return signer.sign(digest);
+    },
+    getSignatureCount: () => signer.getSignatureCount(),
+    signatures: () => count,
+  };
+}
+
+export interface PayOptions {
+  /** Called with every 402 offer, before it is vetted. */
+  onOffer?: (offer: Offer, endpoint: string) => void;
+  /** Called with what the registry says serves the endpoint (null: nothing registered). */
+  onSeller?: (seller: RegisteredSeller | null, endpoint: string) => void;
+  /** The fetch that carries the paid request (tests and the demo's hijack case route it elsewhere). */
+  fetchImpl?: typeof fetch;
+  /** Replaces the Concordium exact scheme (tests only). */
+  scheme?: SchemeNetworkClient;
+}
+
+/**
+ * fetch(url, init) that pays x402 offers only when every rule above holds; otherwise it throws PaymentRefused
+ * before the buyer's signer is asked for anything.
+ */
+export function payingFetch(account: { address: string; signer: AccountSigner }, limits: Limits, lookup: SellerLookup, options: PayOptions = {}) {
+  const { onOffer, onSeller, fetchImpl = fetch } = options;
+  const scheme = options.scheme ?? new ExactConcordiumScheme({ accountAddress: AccountAddress.fromBase58(account.address), signer: account.signer });
+
+  return async (endpoint: string, init?: RequestInit): Promise<Response> => {
+    let refusal: PaymentRefused | null = null;
+    const client = new x402Client()
+      .register("ccd:*", scheme)
+      .setSpendControls({ allowedAssets: [{ network: limits.network as `${string}:${string}`, asset: limits.asset, maxAmountPerPayment: limits.maxAmount.toString() }] })
+      .onBeforePaymentCreation(async ({ selectedRequirements: offer }) => {
+        onOffer?.(offer, endpoint);
+        const seller = await lookup(endpoint);
+        onSeller?.(seller, endpoint);
+        const reason = vetOffer(offer, endpoint, seller, limits);
+        if (!reason) return undefined;
+        refusal = new PaymentRefused(reason, offer);
+        return { abort: true, reason };
+      });
+    try {
+      return await wrapFetchWithPayment(fetchImpl, client)(endpoint, init);
+    } catch (error) {
+      throw refusal ?? error;
+    }
+  };
 }

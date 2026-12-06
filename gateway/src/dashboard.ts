@@ -1,0 +1,251 @@
+/**
+ * GET /dashboard: one plain HTML page for people (judges, buyers, the seller) to see the agent at a glance:
+ * its registry identity and live badge status, its price, and the latest audit records with links to the
+ * settlement transactions on CCDExplorer. No scripts, no external assets; everything user-supplied is escaped.
+ */
+import { CONCORDIUM_MAINNET_CAIP2, CONCORDIUM_NETWORK_TO_EXPLORER, CONCORDIUM_TESTNET_CAIP2 } from "@x402/concordium";
+import type { StoredAudit } from "./audit.js";
+import { TESTNET_REGISTRY } from "./config.js";
+
+export const DASHBOARD_RECORDS = 20;
+export const DEFAULT_BADGE_CHECK_BASE = "https://agent-registry-mcp.concordium.com";
+
+export interface BadgeStatus {
+  state: "valid" | "invalid" | "unavailable";
+  /** The public check anyone can open. */
+  checkUrl: string | null;
+  issues: string[];
+  checkedAt: string;
+}
+
+const mcpNetwork = (caip2: string) => (caip2 === CONCORDIUM_MAINNET_CAIP2 ? "mainnet" : caip2 === CONCORDIUM_TESTNET_CAIP2 ? "testnet" : null);
+
+/** The agent's token address without a CAIP prefix (the badge check takes the bare base58 address). */
+export const bareToken = (tokenAddress: string) => tokenAddress.split(/[:/]/).at(-1) ?? tokenAddress;
+
+/**
+ * Concordium's public badge check (GET /v1/check-badge/{token}?network=...), cached for `ttlMs` (a failed
+ * check for 15 s) so a busy dashboard does not hammer it. Never throws: a check that cannot be reached is
+ * reported as "unavailable".
+ */
+export function badgeChecker(opts: { tokenAddress: string; network: string; base?: string; fetchImpl?: typeof fetch; ttlMs?: number; timeoutMs?: number }) {
+  const { tokenAddress, network, base = DEFAULT_BADGE_CHECK_BASE, fetchImpl = fetch, ttlMs = 60_000, timeoutMs = 8_000 } = opts;
+  const net = mcpNetwork(network);
+  const checkUrl = tokenAddress && net ? `${base.replace(/\/+$/, "")}/v1/check-badge/${encodeURIComponent(bareToken(tokenAddress))}?network=${net}` : null;
+  let cached: { at: number; ttl: number; value: BadgeStatus } | null = null;
+  let inflight: Promise<BadgeStatus> | null = null;
+
+  const check = async (): Promise<BadgeStatus> => {
+    const checkedAt = new Date().toISOString();
+    if (!checkUrl) return { state: "unavailable", checkUrl, issues: ["No agent token address is configured (AGENT_TOKEN_ADDRESS)."], checkedAt };
+    try {
+      const res = await fetchImpl(checkUrl, { signal: AbortSignal.timeout(timeoutMs), headers: { accept: "application/json" } });
+      if (!res.ok) return { state: "unavailable", checkUrl, issues: [`The badge check answered HTTP ${res.status}.`], checkedAt };
+      const body = (await res.json()) as { badge_valid?: unknown; issues?: Array<{ message?: string } | string> };
+      const issues = (body.issues ?? []).map((i) => (typeof i === "string" ? i : i?.message ?? JSON.stringify(i)));
+      return { state: body.badge_valid === true ? "valid" : "invalid", checkUrl, issues, checkedAt };
+    } catch (error) {
+      return { state: "unavailable", checkUrl, issues: [`The badge check could not be reached: ${error instanceof Error ? error.message : error}`], checkedAt };
+    }
+  };
+
+  return async (): Promise<BadgeStatus> => {
+    if (cached && Date.now() - cached.at < cached.ttl) return cached.value;
+    inflight ??= check().then((value) => {
+      cached = { at: Date.now(), ttl: value.state === "unavailable" ? 15_000 : ttlMs, value };
+      inflight = null;
+      return value;
+    });
+    return inflight;
+  };
+}
+
+export interface DashboardData {
+  publicUrl: string;
+  network: string;
+  agentId: string;
+  tokenAddress: string;
+  sellerAddress: string;
+  price: { amount: string; asset: string };
+  badge: BadgeStatus;
+  /** Newest first. */
+  records: StoredAudit[];
+  head: { seq: number; record_hash: string } | null;
+}
+
+const esc = (value: unknown) =>
+  String(value ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]!);
+
+/** "50000" microCCD -> "0.05 CCD"; other assets as given. */
+export function formatAmount(amount: string, asset: string): string {
+  if (asset !== "CCD" || !/^\d+$/.test(amount)) return `${amount} ${asset}`;
+  const padded = amount.padStart(7, "0");
+  const whole = padded.slice(0, -6).replace(/^0+(?=\d)/, "");
+  const frac = padded.slice(-6).replace(/0+$/, "");
+  return `${whole}${frac ? `.${frac}` : ""} CCD`;
+}
+
+/** 2026-12-06T22:03:58.721Z -> 2026-12-06 22:03:58 UTC */
+const utc = (iso: string) => (/^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d/.test(iso) ? `${iso.slice(0, 10)} ${iso.slice(11, 19)} UTC` : iso);
+
+const explorerBase = (network: string) => CONCORDIUM_NETWORK_TO_EXPLORER.get(network as never) ?? null;
+
+export function verdictLabel(r: StoredAudit["record"]["result"]): string {
+  switch (r.status) {
+    case "answered":
+      return r.billable ? "Verified answer" : "Answered, a citation failed";
+    case "unverified":
+      return "Withheld (not verified)";
+    case "not_found":
+      return "Not in the documents";
+    case "no_ai":
+      return "No model configured";
+    case "engine_error":
+      return "Engine unavailable";
+    default:
+      return r.status;
+  }
+}
+
+export function chargeLabel(p: StoredAudit["record"]["payment"]): { text: string; charged: boolean } {
+  if (p.settlement_status === "settled" && p.transaction) return { text: `Charged ${formatAmount(p.amount, p.asset)}`, charged: true };
+  switch (p.settlement_status) {
+    case "settle_failed":
+      return { text: "Free (settlement failed, answer withheld)", charged: false };
+    case "unknown":
+      return { text: "Unknown (no settlement outcome)", charged: false };
+    default:
+      return { text: "Free", charged: false };
+  }
+}
+
+export function renderDashboard(d: DashboardData): string {
+  const explorer = explorerBase(d.network);
+  const net = mcpNetwork(d.network) ?? d.network;
+  const link = (href: string | null | undefined, text: string, cls = "") =>
+    href ? `<a${cls ? ` class="${cls}"` : ""} href="${esc(href)}" rel="noopener">${esc(text)}</a>` : esc(text);
+  const registryLink =
+    explorer && d.network === CONCORDIUM_TESTNET_CAIP2 ? `${explorer}/instance/${TESTNET_REGISTRY.index}/${TESTNET_REGISTRY.subindex}` : null;
+  const walletLink = explorer ? `${explorer}/account/${d.sellerAddress}` : null;
+
+  const badge = {
+    valid: `<span class="pill ok">✓ Verified by Concordium</span>`,
+    invalid: `<span class="pill bad">✗ Badge not valid</span>`,
+    unavailable: `<span class="pill warn">? Badge check unavailable</span>`,
+  }[d.badge.state];
+  const issues = d.badge.issues.length ? `<ul class="issues">${d.badge.issues.map((i) => `<li>${esc(i)}</li>`).join("")}</ul>` : "";
+
+  const rows = d.records
+    .map((row) => {
+      const { record } = row;
+      const charge = chargeLabel(record.payment);
+      const tx = record.payment.transaction;
+      const txCell = tx ? link(explorer ? `${explorer}/transaction/${tx}` : null, `${tx.slice(0, 10)}…`, "mono") : `<span class="muted">none</span>`;
+      return `<tr>
+<td data-label="Time" class="t">${esc(utc(record.finished_at))}</td>
+<td data-label="Question" class="q">${esc(record.request.question)}</td>
+<td data-label="Verdict">${esc(verdictLabel(record.result))}</td>
+<td data-label="Charge"><span class="pill ${charge.charged ? "paid" : "free"}">${esc(charge.text)}</span></td>
+<td data-label="Verifier"><span class="mono">${esc(record.result.verifier_version ?? "–")}</span></td>
+<td data-label="Audit hash"><a class="mono" href="${esc(`${d.publicUrl}/audit/${row.id}`)}" title="${esc(row.record_hash)}">#${row.seq} ${esc(row.record_hash.slice(0, 12))}…</a></td>
+<td data-label="CCDExplorer">${txCell}</td>
+</tr>`;
+    })
+    .join("\n");
+
+  const charged = d.records.filter((r) => chargeLabel(r.record.payment).charged).length;
+
+  return `<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>VerifiedAnswers dashboard</title>
+<style>
+:root { color-scheme: light dark; --fg: #1b1f24; --muted: #5b6470; --bg: #fff; --card: #f5f7fa; --line: #dde2e8; --ok: #0a7d3c; --bad: #b42318; --warn: #8a5a00; --link: #0b5cad; }
+@media (prefers-color-scheme: dark) { :root { --fg: #e6e9ee; --muted: #9aa4b1; --bg: #111418; --card: #1a1f25; --line: #2c333b; --ok: #4cc38a; --bad: #ff8a80; --warn: #e0b04a; --link: #7cb7ff; } }
+* { box-sizing: border-box; }
+body { margin: 0; font: 15px/1.5 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; color: var(--fg); background: var(--bg); }
+main { max-width: 1200px; margin: 0 auto; padding: 16px; }
+h1 { font-size: 1.4rem; margin: 0 0 4px; }
+h2 { font-size: 1.05rem; margin: 24px 0 8px; }
+a { color: var(--link); }
+.muted { color: var(--muted); }
+.mono { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: .9em; word-break: break-all; }
+.cards { display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 12px; }
+.card { background: var(--card); border: 1px solid var(--line); border-radius: 8px; padding: 12px 14px; }
+.card dl { margin: 0; display: grid; grid-template-columns: max-content 1fr; gap: 4px 12px; }
+.card dt { color: var(--muted); }
+.card dd { margin: 0; min-width: 0; overflow-wrap: anywhere; }
+.pill { display: inline-block; padding: 1px 8px; border-radius: 999px; font-size: .85em; font-weight: 600; border: 1px solid currentColor; white-space: nowrap; }
+.ok, .paid { color: var(--ok); } .bad { color: var(--bad); } .warn { color: var(--warn); } .free { color: var(--muted); }
+.issues { margin: 6px 0 0; padding-left: 18px; color: var(--bad); }
+table { width: 100%; border-collapse: collapse; }
+th, td { text-align: left; vertical-align: top; padding: 8px; border-bottom: 1px solid var(--line); }
+th { color: var(--muted); font-weight: 600; font-size: .85em; }
+td.q { min-width: 220px; }
+td .mono, td.t { white-space: nowrap; word-break: normal; }
+@media (max-width: 760px) {
+  thead { display: none; }
+  table, tbody, tr, td { display: block; width: 100%; }
+  tr { background: var(--card); border: 1px solid var(--line); border-radius: 8px; margin: 0 0 10px; padding: 4px 10px; }
+  td { border: 0; padding: 4px 0; display: grid; grid-template-columns: 7.5em 1fr; gap: 8px; }
+  td::before { content: attr(data-label); color: var(--muted); font-size: .85em; }
+  td > * { justify-self: start; }
+  td.q { min-width: 0; font-weight: 600; }
+}
+footer { margin: 24px 0 8px; font-size: .85em; }
+</style>
+</head>
+<body>
+<main>
+<h1>VerifiedAnswers</h1>
+<p class="muted">Verified answers about public US financial reports, sold over x402 on Concordium ${esc(net)}. Buyers pay only when every quote and figure checks out.</p>
+
+<div class="cards">
+<section class="card" aria-label="Agent">
+<h2 style="margin-top:0">Agent</h2>
+<dl>
+<dt>Agent ID</dt><dd><strong>${esc(d.agentId || "not registered")}</strong></dd>
+<dt>Token</dt><dd class="mono">${esc(d.tokenAddress ? bareToken(d.tokenAddress) : "–")}</dd>
+<dt>Badge</dt><dd>${badge} ${d.badge.checkUrl ? `<br>${link(d.badge.checkUrl, "public badge check")}` : ""}${issues}</dd>
+<dt>Explorer</dt><dd>${link(walletLink, "agent wallet on CCDExplorer")}${registryLink ? `<br>${link(registryLink, `registry contract ${TESTNET_REGISTRY.index},${TESTNET_REGISTRY.subindex} on CCDExplorer`)}` : ""}</dd>
+<dt>Card</dt><dd>${link(`${d.publicUrl}/.well-known/agent-card.json`, "agent-card.json")}</dd>
+</dl>
+</section>
+<section class="card" aria-label="Price">
+<h2 style="margin-top:0">Price</h2>
+<dl>
+<dt>Verified answer</dt><dd><strong>${esc(formatAmount(d.price.amount, d.price.asset))}</strong></dd>
+<dt>Withheld, not found</dt><dd>Free</dd>
+<dt>Pay to</dt><dd class="mono">${esc(d.sellerAddress)}</dd>
+<dt>Endpoint</dt><dd class="mono">POST ${esc(`${d.publicUrl}/ask`)}</dd>
+</dl>
+</section>
+<section class="card" aria-label="Audit log">
+<h2 style="margin-top:0">Audit log</h2>
+<dl>
+<dt>Records</dt><dd><strong>${d.head?.seq ?? 0}</strong></dd>
+<dt>Head hash</dt><dd class="mono">${d.head ? link(`${d.publicUrl}/audit/head`, d.head.record_hash) : "–"}</dd>
+<dt>Below</dt><dd>${d.records.length} latest: ${charged} charged, ${d.records.length - charged} free</dd>
+</dl>
+</section>
+</div>
+
+<h2>Latest ${d.records.length} audit records</h2>
+${
+  d.records.length
+    ? `<table>
+<thead><tr><th>Time</th><th>Question</th><th>Verdict</th><th>Charge</th><th>Verifier</th><th>Audit hash</th><th>CCDExplorer</th></tr></thead>
+<tbody>
+${rows}
+</tbody>
+</table>`
+    : `<p class="muted">No requests yet.</p>`
+}
+<footer class="muted">Badge checked ${esc(utc(d.badge.checkedAt))}. Each audit hash is sha256(prev_hash + record_json): ${link(`${d.publicUrl}/audit?after=0&limit=100`, "the full chain as JSON")}.</footer>
+</main>
+</body>
+</html>
+`;
+}

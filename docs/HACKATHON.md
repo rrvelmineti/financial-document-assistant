@@ -85,6 +85,7 @@ Integrity comes from the append-only table and the hash chain. For retention of 
   - `setAgentURI`
   - a settled payment (the demo prints each link)
 - **Audit head:** `https://<gateway>/audit/head`
+- **Dashboard:** `https://<gateway>/dashboard`, a plain page with the agent (id, live badge status, CCDExplorer links), the price, and the latest 20 audit records (time, question, verdict, charged or free, verifier version, audit hash, settlement on CCDExplorer)
 - **Demo video (3 minutes or less):** …
 
 ## Demo script (about 3 minutes)
@@ -96,7 +97,8 @@ Integrity comes from the append-only table and the hash chain. For retention of 
    - Question 1 (DIF net income): verified answer with page citations, charged 0.05 CCD; the settlement link and the balance drop.
    - Question 2: the same.
    - Question 3 (Apple revenue): not in the documents. Free, the balance is unchanged, and "our signed transaction was never submitted".
-4. **2:10–2:40, accountability.** Open one `/audit/<id>` record and run `npm run audit:verify` (chain intact). Mention the append-only trigger.
+   - Optional, `npm run demo -- --negative`: a fake seller that is not in the registry and an impostor on the registered endpoint with the wrong `payTo`. Both are refused before signing, 0 signatures, balance unchanged.
+4. **2:10–2:40, accountability.** Open `/dashboard` (the latest records, charged or free, with CCDExplorer links), then one `/audit/<id>` record, and run `npm run audit:verify` (chain intact). Mention the append-only trigger.
 5. **2:40–3:00, path to mainnet** (below).
 
 ## Path to mainnet

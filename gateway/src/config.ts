@@ -29,6 +29,8 @@ export interface Config {
   /** CIS-2 token address of the registered agent (optional until registration). */
   agentTokenAddress: string;
   agentId: string;
+  /** Concordium's public badge check service, shown live on /dashboard. */
+  badgeCheckUrl: string;
 }
 
 function required(env: NodeJS.ProcessEnv, name: string): string {
@@ -65,5 +67,6 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
     agentCardPath: resolve(env.AGENT_CARD_PATH?.trim() || "agent-card.json"), // relative to gateway/
     agentTokenAddress: env.AGENT_TOKEN_ADDRESS?.trim() || "",
     agentId: env.AGENT_ID?.trim() || "",
+    badgeCheckUrl: (env.BADGE_CHECK_URL?.trim() || "https://agent-registry-mcp.concordium.com").replace(/\/+$/, ""),
   };
 }

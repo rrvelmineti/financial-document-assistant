@@ -6,6 +6,7 @@
  *                Free outcomes skip settlement, so the buyer's transaction is never submitted.
  *   GET  /.well-known/agent-card.json   the Agent Card, served byte for byte (its hash is on chain).
  *   GET  /audit/:id, /audit/head, /audit?after=&limit=   the hash-chained audit log.
+ *   GET  /dashboard   a plain HTML page: the agent, its live badge status, its price and the latest audit records.
  */
 import { randomUUID } from "node:crypto";
 import express, { type Request, type Response } from "express";
@@ -18,6 +19,7 @@ import { getExplorerTxUrl } from "@x402/concordium";
 import { type AuditRecord, type AuditStore, type SettlementStatus, sha256Hex } from "./audit.js";
 import { billingReason, type EngineResult, isBillable } from "./billing.js";
 import type { Config } from "./config.js";
+import { badgeChecker, DASHBOARD_RECORDS, renderDashboard } from "./dashboard.js";
 
 export const AUDIT_ID_HEADER = "x-va-audit-id";
 export const BILLABLE_HEADER = "x-va-billable";
@@ -29,6 +31,8 @@ export interface AppDeps {
   audit: AuditStore;
   engineFetch?: typeof fetch;
   agentCard?: Buffer | null;
+  /** Fetch for Concordium's public badge check on the dashboard. */
+  badgeFetch?: typeof fetch;
 }
 
 /** Everything known about a request when the handler finishes, waiting for the settlement outcome. */
@@ -46,7 +50,7 @@ function payerFromHeader(header: string | undefined): { payload: PaymentPayload 
   }
 }
 
-export function createApp({ config, facilitator, audit, engineFetch = fetch, agentCard = null }: AppDeps) {
+export function createApp({ config, facilitator, audit, engineFetch = fetch, agentCard = null, badgeFetch = fetch }: AppDeps) {
   const pending = new Map<string, { draft: Draft; timer: NodeJS.Timeout }>();
 
   async function finalize(id: string, status: SettlementStatus, settle?: Partial<SettleResponse>, error?: string) {
@@ -124,7 +128,23 @@ export function createApp({ config, facilitator, audit, engineFetch = fetch, age
       billing_policy: "pay-on-verify",
       agent_token_address: config.agentTokenAddress || null,
       audit_head: `${config.publicUrl}/audit/head`,
+      dashboard: `${config.publicUrl}/dashboard`,
     });
+  });
+
+  const badge = badgeChecker({ tokenAddress: config.agentTokenAddress, network: config.network, base: config.badgeCheckUrl, fetchImpl: badgeFetch });
+  app.get("/dashboard", async (_req, res) => {
+    const [status, records, head] = await Promise.all([badge(), audit.latest(DASHBOARD_RECORDS), audit.head()]);
+    res.setHeader("Content-Type", "text/html; charset=utf-8");
+    res.setHeader("Cache-Control", "no-store");
+    res.setHeader("Content-Security-Policy", "default-src 'none'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'");
+    res.setHeader("X-Content-Type-Options", "nosniff");
+    res.send(
+      renderDashboard({
+        publicUrl: config.publicUrl, network: config.network, agentId: config.agentId, tokenAddress: config.agentTokenAddress,
+        sellerAddress: config.sellerAddress, price, badge: status, records, head,
+      }),
+    );
   });
 
   const sendCard = (_req: Request, res: Response) => {

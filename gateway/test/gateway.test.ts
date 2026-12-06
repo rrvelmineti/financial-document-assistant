@@ -10,6 +10,7 @@ import type { FacilitatorClient } from "@x402/core/server";
 import type { PaymentPayload, PaymentRequirements, SettleResponse, SupportedResponse, VerifyResponse } from "@x402/core/types";
 import { CONCORDIUM_TESTNET_CAIP2 } from "@x402/concordium";
 import { createApp } from "../src/app.js";
+import { badgeChecker, formatAmount, renderDashboard } from "../src/dashboard.js";
 import { MemoryAuditStore, sha256Hex, verifyChain } from "../src/audit.js";
 import { isBillable } from "../src/billing.js";
 import type { Config } from "../src/config.js";
@@ -57,8 +58,14 @@ const config: Config = {
   port: 0, publicUrl: "http://gateway.test", engineUrl: "http://engine.test", internalApiKey: "k", facilitatorUrl: "http://fac.test",
   facilitatorToken: "", network: NETWORK, sellerAddress: SELLER, priceAmount: "50000", priceAsset: "CCD", maxTimeoutSeconds: 120,
   engineTimeoutMs: 90_000, facilitatorTimeoutMs: 90_000,
-  databaseUrl: "", agentCardPath: "", agentTokenAddress: "ccd:test/cis-2:abc", agentId: "42",
+  databaseUrl: "", agentCardPath: "", agentTokenAddress: "ccd:test/cis-2:abc", agentId: "42", badgeCheckUrl: "https://badge.test",
 };
+
+const badgeCalls: string[] = [];
+const badgeFetch = (async (url: string) => {
+  badgeCalls.push(String(url));
+  return new Response(JSON.stringify({ token_id: 42, badge_valid: true, issues: [] }), { status: 200, headers: { "content-type": "application/json" } });
+}) as typeof fetch;
 
 let server: Server;
 let base: string;
@@ -69,7 +76,7 @@ let pay: typeof fetch;
 beforeAll(async () => {
   facilitator = new FakeFacilitator();
   audit = new MemoryAuditStore();
-  const app = createApp({ config, facilitator, audit, engineFetch, agentCard: CARD });
+  const app = createApp({ config, facilitator, audit, engineFetch, agentCard: CARD, badgeFetch });
   server = await new Promise<Server>((resolve) => { const s = app.listen(0, () => resolve(s)); });
   base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
   const client = new x402Client()
@@ -186,5 +193,86 @@ describe("billing rule", () => {
     expect(isBillable(answers.verified as never)).toBe(true);
     for (const k of ["partly", "withheld", "missing"]) expect(isBillable(answers[k] as never)).toBe(false);
     expect(isBillable({ status: "no_ai", answer: null })).toBe(false);
+  });
+});
+
+describe("dashboard", () => {
+  const dashboard = async () => {
+    const r = await fetch(`${base}/dashboard`);
+    return { r, html: await r.text() };
+  };
+  const rowsOf = (html: string) => html.split("<tbody>")[1]?.split("</tbody>")[0]?.match(/<tr>[\s\S]*?<\/tr>/g) ?? [];
+
+  it("shows the agent, its live badge status, its price, and the latest 20 audit records, newest first", async () => {
+    await ask("verified: dashboard charged");
+    await ask("missing one for the dashboard");
+    for (let i = 0; i < 20; i++) await ask(`missing filler ${i}`);
+    await ask("verified: newest <script>alert(1)</script>");
+
+    const { r, html } = await dashboard();
+    expect(r.status).toBe(200);
+    expect(r.headers.get("content-type")).toContain("text/html");
+    expect(r.headers.get("content-security-policy")).toContain("default-src 'none'");
+    expect(html).toContain('name="viewport"');
+    // agent
+    expect(html).toContain("<strong>42</strong>");
+    expect(html).toContain("✓ Verified by Concordium");
+    expect(badgeCalls.at(-1)).toBe("https://badge.test/v1/check-badge/abc?network=testnet");
+    expect(html).toContain('href="https://badge.test/v1/check-badge/abc?network=testnet"');
+    expect(html).toContain(`href="https://ccdexplorer.io/testnet/account/${SELLER}"`);
+    expect(html).toContain('href="https://ccdexplorer.io/testnet/instance/12802/0"');
+    // price
+    expect(html).toContain("<strong>0.05 CCD</strong>");
+
+    const rows = rowsOf(html);
+    expect(rows).toHaveLength(20);
+    const latest = (await audit.latest(20))!;
+    expect(latest[0].record.request.question).toContain("newest");
+    // newest first, each with its audit hash linked to the record
+    latest.forEach((rec, i) => expect(rows[i]).toContain(`href="http://gateway.test/audit/${rec.id}" title="${rec.record_hash}"`));
+    // the user's question is escaped, never markup
+    expect(html).not.toContain("<script>");
+    expect(rows[0]).toContain("newest &lt;script&gt;alert(1)&lt;/script&gt;");
+    // charged: verdict, charge, verifier version and the settlement on CCDExplorer
+    const tx = latest[0].record.payment.transaction!;
+    expect(rows[0]).toMatch(/Verified answer[\s\S]*Charged 0.05 CCD[\s\S]*quote-and-figure\/1/);
+    expect(rows[0]).toContain(`href="https://ccdexplorer.io/testnet/transaction/${tx}"`);
+    expect(rows[0]).toMatch(/\d{4}-\d\d-\d\d \d\d:\d\d:\d\d UTC/);
+    // free: no transaction
+    expect(rows[1]).toMatch(/Not in the documents[\s\S]*>Free<[\s\S]*none/);
+    expect(rows[1]).not.toContain("ccdexplorer.io");
+  });
+
+  it("is linked from the service index", async () => {
+    expect((await (await fetch(`${base}/`)).json()).dashboard).toBe("http://gateway.test/dashboard");
+  });
+});
+
+describe("dashboard parts", () => {
+  it("formats microCCD as CCD", () => {
+    expect(formatAmount("50000", "CCD")).toBe("0.05 CCD");
+    expect(formatAmount("1000000", "CCD")).toBe("1 CCD");
+    expect(formatAmount("1234567", "CCD")).toBe("1.234567 CCD");
+    expect(formatAmount("7", "EURR")).toBe("7 EURR");
+  });
+
+  it("reports an invalid badge with its issues, and an unreachable check as unavailable", async () => {
+    const invalid = badgeChecker({ tokenAddress: "Tok", network: NETWORK, fetchImpl: (async () =>
+      new Response(JSON.stringify({ badge_valid: false, issues: [{ message: "hash does not match" }] }))) as typeof fetch });
+    expect(await invalid()).toMatchObject({ state: "invalid", issues: ["hash does not match"] });
+    const down = badgeChecker({ tokenAddress: "Tok", network: NETWORK, fetchImpl: (async () => { throw new TypeError("fetch failed"); }) as typeof fetch });
+    const status = await down();
+    expect(status.state).toBe("unavailable");
+    const html = renderDashboard({ publicUrl: "http://g", network: NETWORK, agentId: "1", tokenAddress: "Tok", sellerAddress: SELLER, price: { amount: "50000", asset: "CCD" }, badge: status, records: [], head: null });
+    expect(html).toContain("Badge check unavailable");
+    expect(html).toContain("No requests yet.");
+  });
+
+  it("caches the badge check", async () => {
+    let calls = 0;
+    const check = badgeChecker({ tokenAddress: "Tok", network: NETWORK, fetchImpl: (async () => (calls++, new Response('{"badge_valid":true}'))) as typeof fetch });
+    await Promise.all([check(), check()]);
+    await check();
+    expect(calls).toBe(1);
   });
 });
