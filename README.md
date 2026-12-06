@@ -150,7 +150,8 @@ cd gateway && npm ci && GATEWAY_URL=https://verifiedanswers-gateway.onrender.com
 
 ## Honest limitations
 
-- **Testnet only**, priced in CCD. A stablecoin (PLT) and mainnet are configuration changes that are not done yet.
+- **Testnet only**, priced in CCD. A stablecoin (PLT) and mainnet are configuration changes that are not done yet
+  (see [path to production](docs/PATH-TO-PRODUCTION.md)).
 - **Three public reports only**: FDIC, SEC and US Treasury, 410 pages. Buyers cannot upload their own documents
   through the paid route yet.
 - **Render free plan.** Services sleep after 15 minutes; the first call takes about 50 seconds. The buyer waits
@@ -163,10 +164,12 @@ cd gateway && npm ci && GATEWAY_URL=https://verifiedanswers-gateway.onrender.com
 ## More
 
 - [docs/HACKATHON.md](docs/HACKATHON.md): the submission write-up, EU AI Act Article 12 mapping, related work
+- [docs/PATH-TO-PRODUCTION.md](docs/PATH-TO-PRODUCTION.md): mainnet, stablecoin, first customers, pricing, audit retention, what is missing
 - [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md): services, payment and audit flow
 - [docs/evidence/](docs/evidence/): testnet runs with every transaction, balance and audit hash
 - [docs/DEMO-QUESTIONS.md](docs/DEMO-QUESTIONS.md): the demo questions and their three-run stability check
 - [docs/TESTNET-SETUP.md](docs/TESTNET-SETUP.md): accounts, deploy, register, pin, badge
+- [docs/VIDEO-SCRIPT.md](docs/VIDEO-SCRIPT.md): the 3-minute demo video, with timings
 - [docs/ORIGINAL-README.md](docs/ORIGINAL-README.md): the Financial Document Assistant this is built on
   (retrieval, verifier, evaluation, review queue)
 
