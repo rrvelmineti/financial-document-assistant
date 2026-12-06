@@ -5,6 +5,10 @@
  * The MCP service holds no keys: its build_* tools return a sign-ready CIS-8004 update
  * (contract address, receive name, parameter hex, suggested energy). We sign it with the seller
  * key and submit it over gRPC, then wait for finalization.
+ *
+ * Where gRPC on port 20000 cannot be reached (e.g. behind an HTTPS-only proxy), set
+ * CCD_SUBMIT=wallet-proxy to fetch the nonce, submit and poll over HTTPS through the Concordium
+ * wallet-proxy instead (CCD_WALLET_PROXY_URL, default: the testnet one). Signing stays local.
  */
 import { readFileSync } from "node:fs";
 import {
@@ -19,6 +23,8 @@ import {
   Energy,
   Parameter,
   parseWallet,
+  SequenceNumber,
+  serializeAccountTransaction,
   ReceiveName,
   signTransaction,
   TransactionExpiry,
@@ -82,12 +88,8 @@ export interface BuiltUpdate {
   suggested_energy: number;
 }
 
-/** Sign and submit a CIS-8004 update built by the MCP; wait for finalization and return the outcome. */
-export async function submitUpdate(built: BuiltUpdate, signer: AccountSigner, sender: string) {
-  const client = grpcClient();
-  const address = AccountAddress.fromBase58(sender);
-  const { nonce } = await client.getNextAccountNonce(address);
-  const tx: AccountTransaction = {
+function updateTx(built: BuiltUpdate, address: AccountAddress.Type, nonce: SequenceNumber.Type): AccountTransaction {
+  return {
     type: AccountTransactionType.Update,
     header: { sender: address, nonce, expiry: TransactionExpiry.futureMinutes(10) },
     payload: {
@@ -98,6 +100,15 @@ export async function submitUpdate(built: BuiltUpdate, signer: AccountSigner, se
       maxContractExecutionEnergy: Energy.create(Math.ceil(built.suggested_energy * 1.5)),
     },
   };
+}
+
+/** Sign and submit a CIS-8004 update built by the MCP; wait for finalization and return the outcome. */
+export async function submitUpdate(built: BuiltUpdate, signer: AccountSigner, sender: string) {
+  if (process.env.CCD_SUBMIT === "wallet-proxy") return submitUpdateViaWalletProxy(built, signer, sender);
+  const client = grpcClient();
+  const address = AccountAddress.fromBase58(sender);
+  const { nonce } = await client.getNextAccountNonce(address);
+  const tx = updateTx(built, address, nonce);
   const hash = await client.sendAccountTransaction(tx, await signTransaction(tx, signer));
   const hex = TransactionHash.toHexString(hash);
   console.log(`  submitted ${built.receive_name}: ${hex}`);
@@ -107,6 +118,44 @@ export async function submitUpdate(built: BuiltUpdate, signer: AccountSigner, se
     throw new Error(`${built.receive_name} was rejected on chain: ${JSON.stringify(summary.rejectReason ?? summary, jsonBig)}`);
   }
   console.log(`  finalized in block ${outcome.blockHash.toString?.() ?? ""}`);
+  console.log(`  explorer: ${explorer(hex)}`);
+  return { hash: hex, outcome };
+}
+
+export const WALLET_PROXY_URL = (process.env.CCD_WALLET_PROXY_URL || "https://wallet-proxy.testnet.concordium.com").replace(/\/+$/, "");
+
+async function walletProxy<T>(path: string, init?: RequestInit): Promise<T> {
+  const res = await fetch(`${WALLET_PROXY_URL}${path}`, init);
+  const text = await res.text();
+  if (!res.ok) throw new Error(`wallet-proxy ${path}: HTTP ${res.status} ${text}`);
+  return JSON.parse(text) as T;
+}
+
+/** The same update as submitUpdate, but nonce, submission and status go over HTTPS via the wallet-proxy. */
+async function submitUpdateViaWalletProxy(built: BuiltUpdate, signer: AccountSigner, sender: string) {
+  const address = AccountAddress.fromBase58(sender);
+  const { nonce } = await walletProxy<{ nonce: number }>(`/v0/accNonce/${sender}`);
+  const tx = updateTx(built, address, SequenceNumber.create(nonce));
+  const raw = serializeAccountTransaction(tx, await signTransaction(tx, signer));
+  const { submissionId: hex } = await walletProxy<{ submissionId: string }>("/v0/submitRawTransaction", {
+    method: "PUT",
+    headers: { "content-type": "application/octet-stream" },
+    body: new Uint8Array(raw),
+  });
+  console.log(`  submitted ${built.receive_name} via wallet-proxy: ${hex}`);
+  type Status = { status: string; outcome?: string; rejectReason?: unknown; blockHashes?: string[] };
+  const deadline = Date.now() + 180_000;
+  let outcome: Status;
+  for (;;) {
+    outcome = await walletProxy<Status>(`/v0/submissionStatus/${hex}`);
+    if (outcome.status === "finalized") break;
+    if (Date.now() > deadline) throw new Error(`${built.receive_name} not finalized after 180 s (last status: ${outcome.status}). Check ${explorer(hex)}`);
+    await new Promise((r) => setTimeout(r, 3_000));
+  }
+  if (outcome.outcome !== "success") {
+    throw new Error(`${built.receive_name} was rejected on chain: ${JSON.stringify(outcome.rejectReason ?? outcome, jsonBig)}`);
+  }
+  console.log(`  finalized in block ${outcome.blockHashes?.[0] ?? ""}`);
   console.log(`  explorer: ${explorer(hex)}`);
   return { hash: hex, outcome };
 }

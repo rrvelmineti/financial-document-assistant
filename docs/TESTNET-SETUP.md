@@ -71,6 +71,8 @@ cd gateway && npm ci
 export PUBLIC_URL=https://<gateway> SELLER_ADDRESS=<seller address> SELLER_PRIVATE_KEY=<seller key>
 ```
 
+If gRPC to the node on port 20000 is blocked (for example in a cloud session behind an HTTPS-only proxy), also `export CCD_SUBMIT=wallet-proxy`. `register` and `pin` then send the nonce lookup, submission and status polling through the testnet wallet-proxy over HTTPS. Signing still happens locally.
+
 1. **Mint the agent.**
 
    ```bash
