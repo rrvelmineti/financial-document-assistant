@@ -1,0 +1,34 @@
+import { readFile } from "node:fs/promises";
+import { HTTPFacilitatorClient } from "@x402/core/server";
+import { createApp } from "./app.js";
+import { type AuditStore, MemoryAuditStore, PgAuditStore, sha256Hex } from "./audit.js";
+import { loadConfig } from "./config.js";
+
+const config = loadConfig();
+
+const audit: AuditStore = config.databaseUrl
+  ? await PgAuditStore.connect(config.databaseUrl)
+  : (console.warn("[gateway] DATABASE_URL is not set: audit records are kept in memory only."), new MemoryAuditStore());
+
+const agentCard = await readFile(config.agentCardPath).catch(() => null);
+if (agentCard) console.log(`[gateway] agent card ${config.agentCardPath} sha256=${sha256Hex(agentCard)}`);
+else console.warn(`[gateway] no agent card at ${config.agentCardPath}; run npm run make-card`);
+
+const facilitator = new HTTPFacilitatorClient({
+  url: config.facilitatorUrl,
+  ...(config.facilitatorToken && {
+    createAuthHeaders: async () => {
+      const headers = { Authorization: `Bearer ${config.facilitatorToken}` };
+      return { verify: headers, settle: headers, supported: headers };
+    },
+  }),
+});
+
+const app = createApp({ config, facilitator, audit, agentCard });
+const server = app.listen(config.port, () => {
+  console.log(`[gateway] VerifiedAnswers on :${config.port} (${config.network}), ${config.priceAmount} ${config.priceAsset} per verified answer, payTo ${config.sellerAddress}`);
+});
+
+const shutdown = () => server.close(() => void audit.close().then(() => process.exit(0)));
+process.on("SIGTERM", shutdown);
+process.on("SIGINT", shutdown);
