@@ -119,10 +119,25 @@ def verify(raw, passages, model, question="", strict=True):
         allowed = set().union(numbers_in(question), *(numbers_in(c["passage"]) for c in citations))
         unsupported = sorted(n for n in numbers_in(answer) if n not in allowed and len(n) > 1)
         where = "the cited passages"
+    checked = {"figures_checked": len(numbers_in(answer)), "figures_unsupported": len(unsupported)}
     if unsupported:
-        return {**base, "status": "unverified",
+        return {**base, **checked, "status": "unverified",
                 "reason": f"The answer contains figures not in {where}: " + ", ".join(unsupported) + "."}
-    return {**base, "status": "answered", "answer": answer.strip()}
+    return {**base, **checked, "status": "answered", "answer": answer.strip()}
+
+
+def verification_summary(result, version):
+    """What the verifier checked, in numbers: shown with every answer and kept in its audit record.
+
+    Citations checked counts every citation the model gave (verified + rejected). Figures checked counts the
+    distinct numbers in the answer that were looked up in the cited text; it is 0 when the verifier stopped
+    earlier (a rejected citation withholds the answer before figures are read) or there was no answer to check.
+    """
+    verified = len(result.get("citations") or [])
+    rejected = len(result.get("rejected_citations") or [])
+    figures = int(result.get("figures_checked") or 0)
+    return {"verifier_version": version, "citations_checked": verified + rejected, "citations_verified": verified,
+            "figures_checked": figures, "figures_verified": figures - int(result.get("figures_unsupported") or 0)}
 
 
 def answer_question(question, store, settings, opener=None, document_ids=None):

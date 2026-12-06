@@ -254,6 +254,7 @@ export function createApp({ config, facilitator, audit, engineFetch = fetch, age
         reason: result.reason ?? null,
         citations: (result.citations ?? []).map((c) => ({
           document_id: c.document_id, document_sha256: c.document_sha256 ?? null, filename: c.filename, page: c.page, quote: c.quote,
+          title: c.title ?? c.filename, source_url: c.source_url ?? null,
         })),
         rejected_citations: result.rejected_citations?.length ?? 0,
         documents_checked: result.documents ?? [],
@@ -263,6 +264,7 @@ export function createApp({ config, facilitator, audit, engineFetch = fetch, age
         engine_release: result.release ?? null,
         engine_question_id: result.question_id ?? null,
         engine_latency_ms: result.latency_ms ?? null,
+        verification: result.verification ?? null,
       },
       payment,
     };
@@ -282,12 +284,15 @@ export function createApp({ config, facilitator, audit, engineFetch = fetch, age
       status: result.status,
       answer: result.answer ?? null,
       reason: result.reason ?? null,
+      // Per citation: the document, the page, the exact quote and the official public source at that page.
       citations: (result.citations ?? []).map((c) => ({
-        filename: c.filename, page: c.page, quote: c.quote, document_sha256: c.document_sha256 ?? null,
+        title: c.title ?? c.filename, filename: c.filename, page: c.page, quote: c.quote,
+        source_url: c.source_url ?? null, document_sha256: c.document_sha256 ?? null,
       })),
       rejected_citations: result.rejected_citations ?? [],
       model: result.model ?? null,
       verifier_version: result.verifier_version ?? null,
+      verification: result.verification ?? null,
     });
   });
 
@@ -298,7 +303,7 @@ function emptyResult(status: string, reason: string): AuditRecord["result"] {
   return {
     status, billable: false, billing_reason: "No answer was produced, so nothing was charged.", answer: null, answer_sha256: null,
     reason, citations: [], rejected_citations: 0, documents_checked: [], passages_retrieved: [], model: null,
-    verifier_version: null, engine_release: null, engine_question_id: null, engine_latency_ms: null,
+    verifier_version: null, engine_release: null, engine_question_id: null, engine_latency_ms: null, verification: null,
   };
 }
 

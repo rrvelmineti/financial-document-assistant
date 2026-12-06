@@ -21,6 +21,7 @@ import { createHash } from "node:crypto";
 import { decodePaymentResponseHeader } from "@x402/fetch";
 import { getExplorerTxUrl } from "@x402/concordium";
 import { startFakeSeller, hijack } from "./fake-seller.js";
+import { citationLines, verificationLine } from "./format.js";
 import { countingSigner, knownSellers, type Limits, type Offer, offerPrice, PaymentRefused, payingFetch } from "./pay.js";
 import { type AgentRecord, findSellerByEndpoint, lookupAgent, mcp, type RegisteredSeller, searchAgents, TESTNET_CAIP2, verifyAgent } from "./registry.js";
 import { balanceReader, buyerAccount, ccd } from "./wallet.js";
@@ -187,7 +188,8 @@ async function main() {
 
     if (body.answer && body.status === "answered") console.log(`   ${bold("A:")} ${body.answer}`);
     else console.log(`   ${bold("A:")} ${body.status === "unverified" ? "(withheld)" : body.answer ?? "(none)"} ${dim(body.reason ?? "")}`);
-    for (const c of body.citations ?? []) console.log(dim(`      ↳ ${c.filename} p.${c.page}: "${c.quote}"`));
+    for (const c of body.citations ?? []) for (const line of citationLines(c)) console.log(dim(`      ${line}`));
+    if (body.verification) console.log(dim(`   ${verificationLine(body.verification)}`));
     console.log(`   verdict: ${body.status}; ${body.billable ? green("CHARGED") : green("FREE")} ${dim(body.billing_reason)}`);
     if (receipt?.transaction) {
       console.log(`   settlement: ${getExplorerTxUrl(network as `${string}:${string}`, receipt.transaction) ?? receipt.transaction}`);

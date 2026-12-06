@@ -107,6 +107,31 @@ export function verdictLabel(r: StoredAudit["record"]["result"]): string {
   }
 }
 
+/** Official sources the dashboard links to; any other URL in a record is shown as text, never as a link. */
+export const SOURCE_HOSTS = new Set(["fdic.gov", "www.fdic.gov", "sec.gov", "www.sec.gov", "fiscal.treasury.gov"]);
+
+export function officialSourceUrl(value: unknown): string | null {
+  if (typeof value !== "string") return null;
+  try {
+    const url = new URL(value);
+    return url.protocol === "https:" && SOURCE_HOSTS.has(url.hostname) ? url.href : null;
+  } catch {
+    return null;
+  }
+}
+
+/** "Verifier quote-and-figure/2 · 1 of 1 citations verified · 2 of 2 figures verified" */
+export function verificationLine(r: StoredAudit["record"]["result"]): string | null {
+  const v = r.verification;
+  if (!v) return null;
+  const plural = (n: number, word: string) => `${n} ${word}${n === 1 ? "" : "s"}`;
+  return [
+    `Verifier ${v.verifier_version ?? r.verifier_version ?? "unknown"}`,
+    `${v.citations_verified} of ${plural(v.citations_checked, "citation")} verified`,
+    `${v.figures_verified} of ${plural(v.figures_checked, "figure")} verified`,
+  ].join(" · ");
+}
+
 export function chargeLabel(p: StoredAudit["record"]["payment"]): { text: string; charged: boolean } {
   if (p.settlement_status === "settled" && p.transaction) return { text: `Charged ${formatAmount(p.amount, p.asset)}`, charged: true };
   switch (p.settlement_status) {
@@ -143,7 +168,7 @@ export function renderDashboard(d: DashboardData): string {
       const txCell = tx ? link(explorer ? `${explorer}/transaction/${tx}` : null, `${tx.slice(0, 10)}…`, "mono") : `<span class="muted">none</span>`;
       return `<tr>
 <td data-label="Time" class="t">${esc(utc(record.finished_at))}</td>
-<td data-label="Question" class="q">${esc(record.request.question)}</td>
+<td data-label="Question" class="q">${esc(record.request.question)}${evidence(record.result)}</td>
 <td data-label="Verdict">${esc(verdictLabel(record.result))}</td>
 <td data-label="Charge"><span class="pill ${charge.charged ? "paid" : "free"}">${esc(charge.text)}</span></td>
 <td data-label="Verifier"><span class="mono">${esc(record.result.verifier_version ?? "–")}</span></td>
@@ -152,6 +177,20 @@ export function renderDashboard(d: DashboardData): string {
 </tr>`;
     })
     .join("\n");
+
+  function evidence(r: StoredAudit["record"]["result"]): string {
+    const cites = (r.citations ?? [])
+      .map((c) => {
+        const url = officialSourceUrl(c.source_url);
+        const where = `${String(c.title ?? c.filename ?? "document")}, p. ${String(c.page)}`;
+        return `<li><q>${esc(c.quote)}</q> <span class="muted">— ${esc(where)}</span>${url ? ` · ${link(url, `official source, p. ${String(c.page)}`)}` : ""}</li>`;
+      })
+      .join("");
+    const line = verificationLine(r);
+    if (!cites && !line) return "";
+    const answer = r.status === "answered" && r.answer ? `<p class="ans">${esc(r.answer)}</p>` : "";
+    return `<div class="ev">${answer}${cites ? `<ul class="cites">${cites}</ul>` : ""}${line ? `<p class="vline muted">${esc(line)}</p>` : ""}</div>`;
+  }
 
   const charged = d.records.filter((r) => chargeLabel(r.record.payment).charged).length;
 
@@ -195,6 +234,11 @@ td .mono, td.t { white-space: nowrap; word-break: normal; }
   td.q { min-width: 0; font-weight: 600; }
 }
 footer { margin: 24px 0 8px; font-size: .85em; }
+.ev { margin-top: 6px; font-size: .9em; }
+.ev .ans { margin: 0 0 4px; }
+.ev .cites { margin: 0; padding-left: 18px; }
+.ev .cites li { margin: 2px 0; }
+.ev .vline { margin: 4px 0 0; font-size: .9em; }
 </style>
 </head>
 <body>

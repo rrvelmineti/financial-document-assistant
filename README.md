@@ -49,7 +49,7 @@ question ─> embedding ─> top 10 passages ─> Gemini: answer + exact quotes 
 
 | Outcome | When | What you see |
 | --- | --- | --- |
-| Checked against the source | Every quote is found in its passage and every figure is in the cited text | The answer, and each source passage with the quoted line highlighted |
+| Checked against the source | Every quote is found in its passage and every figure is in the cited text | The answer, and each source passage with the quoted line highlighted and a link to the official PDF at that page |
 | Answer withheld | A quote isn't in the passage, a figure isn't in the source, or a citation points nowhere | The reason, and the passages so you can read them yourself |
 | Not in these documents | The model reports the passages don't contain the answer | Exactly that |
 | Relevant passages | No Gemini key is set | The most relevant passages, no generated answer |

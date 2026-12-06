@@ -22,6 +22,11 @@ An agent that buys answers from another agent cannot tell a correct figure from 
    - **Verified:** the buyer pays 0.05 CCD.
    - **Withheld (`unverified`) or `not_found`:** the buyer pays nothing.
 
+**Every answer shows its sources.** For each citation, the answer returns the document title, the page, the exact
+quote and a link to the official public PDF opened at that page (fdic.gov, sec.gov, fiscal.treasury.gov). It also
+returns a short verification summary: verifier version, citations checked and figures checked. The gateway
+dashboard (`/dashboard`) shows the same for every audit record.
+
 The verifier is the existing engine (`backend/app/answer.py`). On the evaluation set in `evaluation/` it gave no invented answers to unanswerable questions.
 
 **Pay on verify, built on standard x402.**
@@ -71,7 +76,7 @@ Article 12 requires automatic logging for high-risk AI systems. This system is p
 |---|---|
 | (a) Period of each use | `started_at`, `finished_at` |
 | (b) Reference database checked | `documents_checked[]` (document id and SHA-256 of the exact PDF), `passages_retrieved[]` |
-| (c) Input data that led to a match | `request.question` and its SHA-256; `result.citations[]` (file, page, quote, document SHA-256) |
+| (c) Input data that led to a match | `request.question` and its SHA-256; `result.citations[]` (title, file, page, quote, document SHA-256, official source link); `result.verification` (verifier version, citations and figures checked) |
 | (d) Natural persons involved in verification | The paying account (`payment.payer`), which is identity-backed; human reviews stay in the engine's review queue (`/api/review-queue`) |
 | Traceability | Model, `verifier_version`, engine release (git commit), engine `question_id`, verdict, billing decision and reason, settlement status and transaction hash |
 

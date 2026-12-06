@@ -16,6 +16,7 @@ from sqlalchemy import create_engine, text
 
 from app import gemini
 from app import main as main_module
+from app import sources
 from app.answer import LENIENT_VERIFIER_VERSION, NOT_FOUND, VERIFIER_VERSION, build_prompt, verify
 from app.config import load_settings
 from app.documents import DocumentError, Page, chunk_pages, page_context, read_pages
@@ -226,6 +227,74 @@ class AnswerTests(AppTestCase):
         sha = hashlib.sha256(report_pdf()).hexdigest()
         self.assertEqual(r["citations"][0]["document_sha256"], sha)
         self.assertEqual(r["documents"], [{"id": 1, "sha256": sha}])
+
+
+class SourceLinkTests(AppTestCase):
+    """Each citation names its document, page and quote, links to the official public source at that page,
+    and the answer says what the verifier checked."""
+
+    def ask(self):
+        return self.client.post("/api/ask", json={"question": "What was net income?"}).json()
+
+    def test_a_known_document_links_to_its_official_source_at_the_page(self):
+        sha = hashlib.sha256(report_pdf()).hexdigest()
+        known = {sha: {"title": "Harbor Bank 2024 Annual Report", "publisher": "Harbor Bank",
+                       "source_url": "https://www.example.gov/files/harbor (final).pdf"}}
+        self.client_with(NET_INCOME)
+        self.upload()
+        with mock.patch.object(sources, "manifest", return_value=known):
+            c = self.ask()["citations"][0]
+        self.assertEqual((c["title"], c["publisher"], c["page"], c["quote"]),
+                         ("Harbor Bank 2024 Annual Report", "Harbor Bank", 3, "Net income: 3,260"))
+        self.assertEqual(c["source_url"], "https://www.example.gov/files/harbor%20%28final%29.pdf#page=3")
+
+    def test_an_uploaded_document_keeps_its_filename_and_has_no_link(self):
+        self.client_with(NET_INCOME)
+        self.upload()
+        c = self.ask()["citations"][0]
+        self.assertEqual((c["title"], c["publisher"], c["source_url"]), ("harbor.pdf", None, None))
+
+    def test_the_verification_summary_counts_citations_and_figures(self):
+        self.client_with(NET_INCOME)
+        self.upload()
+        self.assertEqual(self.ask()["verification"], {
+            "verifier_version": VERIFIER_VERSION, "citations_checked": 1, "citations_verified": 1,
+            "figures_checked": 1, "figures_verified": 1})
+
+    def test_a_withheld_answer_reports_what_failed(self):
+        self.client_with({**NET_INCOME, "answer": "Net income was 9,999 thousand dollars."})
+        self.upload()
+        r = self.ask()
+        self.assertEqual(r["status"], "unverified")
+        self.assertEqual(r["verification"], {
+            "verifier_version": VERIFIER_VERSION, "citations_checked": 1, "citations_verified": 1,
+            "figures_checked": 1, "figures_verified": 0})
+        self.assertNotIn("figures_checked", r)
+
+    def test_not_found_checks_nothing(self):
+        self.client_with({"found": False})
+        self.upload()
+        v = self.ask()["verification"]
+        self.assertEqual((v["citations_checked"], v["figures_checked"]), (0, 0))
+
+
+class SourceManifestTests(unittest.TestCase):
+    """documents/sources.json covers every shipped PDF, by its real hash, with an official https link."""
+
+    def test_every_shipped_pdf_has_an_official_source(self):
+        known = sources.manifest()
+        pdfs = sorted((sources.ROOT / "documents").glob("*.pdf"))
+        self.assertEqual(len(pdfs), 3)
+        for pdf in pdfs:
+            with self.subTest(pdf=pdf.name):
+                entry = known.get(hashlib.sha256(pdf.read_bytes()).hexdigest())
+                self.assertIsNotNone(entry, "file changed or missing from documents/sources.json")
+                self.assertRegex(entry["source_url"], r"^https://(fdic\.gov|www\.sec\.gov|fiscal\.treasury\.gov)/.+\.pdf$")
+                self.assertTrue(entry["title"] and entry["publisher"])
+
+    def test_page_links_are_safe_to_paste(self):
+        self.assertEqual(sources.page_url("https://fiscal.treasury.gov/a/FY-2025-Report(Final).pdf", 12),
+                         "https://fiscal.treasury.gov/a/FY-2025-Report%28Final%29.pdf#page=12")
 
 
 class InternalKeyTests(AppTestCase):

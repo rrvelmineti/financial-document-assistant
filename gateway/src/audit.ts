@@ -17,6 +17,26 @@ const LOCK_KEY = 4020_8004; // pg_advisory_xact_lock key that serialises appends
 
 export type SettlementStatus = "settled" | "not_charged" | "settle_failed" | "not_attempted" | "unknown";
 
+/** What the verifier checked for one answer (engine `verification`). */
+export interface VerificationSummary {
+  verifier_version: string | null;
+  citations_checked: number;
+  citations_verified: number;
+  figures_checked: number;
+  figures_verified: number;
+}
+
+/** One citation as kept in the audit record. `title` and `source_url` were added later: older records lack them. */
+export interface AuditCitation {
+  document_id: unknown;
+  document_sha256: unknown;
+  filename: unknown;
+  page: unknown;
+  quote: unknown;
+  title?: unknown;
+  source_url?: unknown;
+}
+
 export interface AuditRecord {
   v: 1;
   id: string;
@@ -31,7 +51,7 @@ export interface AuditRecord {
     answer: string | null;
     answer_sha256: string | null;
     reason: string | null;
-    citations: Array<{ document_id: unknown; document_sha256: unknown; filename: unknown; page: unknown; quote: unknown }>;
+    citations: AuditCitation[];
     rejected_citations: number;
     documents_checked: Array<{ id: number; sha256: string }>;
     passages_retrieved: unknown[];
@@ -40,6 +60,8 @@ export interface AuditRecord {
     engine_release: string | null;
     engine_question_id: number | null;
     engine_latency_ms: number | null;
+    /** Added with source links; absent in older records. */
+    verification?: VerificationSummary | null;
   };
   payment: {
     scheme: string;

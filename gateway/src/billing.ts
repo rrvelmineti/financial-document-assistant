@@ -14,6 +14,13 @@ export interface EngineResult {
   model?: string;
   question_id?: number;
   verifier_version?: string;
+  verification?: {
+    verifier_version: string | null;
+    citations_checked: number;
+    citations_verified: number;
+    figures_checked: number;
+    figures_verified: number;
+  };
   release?: string | null;
   documents?: Array<{ id: number; sha256: string }>;
   passages?: Array<Record<string, unknown>>;

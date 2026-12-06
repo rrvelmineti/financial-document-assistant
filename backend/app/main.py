@@ -12,10 +12,11 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
 from . import gemini
-from .answer import answer_question, verifier_version
+from .answer import answer_question, verification_summary, verifier_version
 from .config import ROOT, load_settings
 from .documents import DocumentError
 from .embeddings import make_embedder
+from .sources import source_for
 from .store import REVIEW_DECISIONS, Store
 
 FRONTEND = ROOT / "frontend" / "dist"
@@ -94,9 +95,14 @@ def create_app(settings=None, opener=None):
                                        | {c["document_id"] for c in result.get("citations", [])})
         for c in result.get("citations", []):
             c["document_sha256"] = hashes.get(c["document_id"])
+            c.update(source_for(c["document_sha256"], c["filename"], c["page"]))   # title, publisher, source_url#page=N
         documents = [{"id": i, "sha256": h} for i, h in sorted(hashes.items())]
-        return {**result, "latency_ms": latency, "question_id": question_id, "verifier_version": verifier_version(settings.strict_verify),
-                "release": settings.release or None, "documents": documents}
+        version = verifier_version(settings.strict_verify)
+        verification = verification_summary(result, version)
+        for key in ("figures_checked", "figures_unsupported"):
+            result.pop(key, None)
+        return {**result, "latency_ms": latency, "question_id": question_id, "verifier_version": version,
+                "verification": verification, "release": settings.release or None, "documents": documents}
 
     @app.get("/api/review-queue")
     def review_queue(limit: int = 50):

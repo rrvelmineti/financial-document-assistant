@@ -1,0 +1,18 @@
+{
+  "_about": "Official public source of each document, keyed by the SHA-256 of the file. Answers link each citation to source_url#page=N (N is the PDF page position, as in the app). Checked against the published files: FDIC and Treasury by downloading and hashing on 2026-12-06; the SEC site refuses automated downloads, so its URL is the one the file was taken from.",
+  "dbf2d997556006412d01c780d2d85e54843dffedde67ebf0ffea8ddc32a8ae1f": {
+    "title": "FDIC 2024 Annual Report, Section IV: Financial Section",
+    "publisher": "Federal Deposit Insurance Corporation (FDIC)",
+    "source_url": "https://fdic.gov/financial-reports/2024-annual-report-section4.pdf"
+  },
+  "53360507222badb5d4888ade161473360de844f77388689d3d456d6ad46c6381": {
+    "title": "U.S. Securities and Exchange Commission FY 2025 Agency Financial Report",
+    "publisher": "U.S. Securities and Exchange Commission (SEC)",
+    "source_url": "https://www.sec.gov/files/sec-2025-agency-financial-report.pdf"
+  },
+  "948c0aeac032d5bd6f6d1b1aef4aa80722a11924f506bfdc9b76a1423405bba6": {
+    "title": "FY 2025 Financial Report of the United States Government",
+    "publisher": "U.S. Department of the Treasury",
+    "source_url": "https://fiscal.treasury.gov/system/files/2026-03/FY-2025-Financial-Report-3-19-2025(Final).pdf"
+  }
+}

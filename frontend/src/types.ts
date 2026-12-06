@@ -26,6 +26,17 @@ export interface Citation {
   quote: string;
   passage: string;
   context: string;
+  /** Document title and its official public source opened at this page (null for uploaded files). */
+  title?: string;
+  source_url?: string | null;
+}
+
+export interface Verification {
+  verifier_version: string | null;
+  citations_checked: number;
+  citations_verified: number;
+  figures_checked: number;
+  figures_verified: number;
 }
 
 export type Status = "answered" | "not_found" | "unverified" | "no_ai" | "error";
@@ -39,6 +50,7 @@ export interface AnswerResult {
   rejected_citations?: string[];
   model?: string | null;
   latency_ms: number;
+  verification?: Verification;
 }
 
 export interface Health {

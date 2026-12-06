@@ -10,7 +10,7 @@ import type { FacilitatorClient } from "@x402/core/server";
 import type { PaymentPayload, PaymentRequirements, SettleResponse, SupportedResponse, VerifyResponse } from "@x402/core/types";
 import { CONCORDIUM_TESTNET_CAIP2 } from "@x402/concordium";
 import { createApp } from "../src/app.js";
-import { badgeChecker, formatAmount, renderDashboard } from "../src/dashboard.js";
+import { badgeChecker, formatAmount, officialSourceUrl, renderDashboard } from "../src/dashboard.js";
 import { MemoryAuditStore, sha256Hex, verifyChain } from "../src/audit.js";
 import { isBillable } from "../src/billing.js";
 import type { Config } from "../src/config.js";
@@ -39,9 +39,14 @@ class FakeFacilitator implements FacilitatorClient {
   }
 }
 
-const citation = { chunk_id: 7, document_id: 1, filename: "fdic.pdf", page: 12, quote: "Net income was $3.3 billion", document_sha256: "ab".repeat(32) };
+const SOURCE = "https://fdic.gov/financial-reports/2024-annual-report-section4.pdf#page=12";
+const citation = {
+  chunk_id: 7, document_id: 1, filename: "fdic.pdf", page: 12, quote: "Net income was $3.3 billion", document_sha256: "ab".repeat(32),
+  title: "FDIC 2024 Annual Report, Section IV: Financial Section", publisher: "FDIC", source_url: SOURCE,
+};
+const verification = { verifier_version: "quote-and-figure/1", citations_checked: 1, citations_verified: 1, figures_checked: 1, figures_verified: 1 };
 const answers: Record<string, unknown> = {
-  verified: { status: "answered", answer: "Net income was $3.3 billion.", citations: [citation], rejected_citations: [], model: "m", question_id: 1, verifier_version: "quote-and-figure/1", documents: [{ id: 1, sha256: "ab".repeat(32) }], passages: [{ chunk_id: 7 }] },
+  verified: { status: "answered", answer: "Net income was $3.3 billion.", citations: [citation], rejected_citations: [], model: "m", question_id: 1, verifier_version: "quote-and-figure/1", verification, documents: [{ id: 1, sha256: "ab".repeat(32) }], passages: [{ chunk_id: 7 }] },
   partly: { status: "answered", answer: "Net income was $3.3 billion.", citations: [citation], rejected_citations: ["a quote was not found"], model: "m" },
   withheld: { status: "unverified", answer: null, citations: [], rejected_citations: ["x"], reason: "figures not in the cited passages", model: "m" },
   missing: { status: "not_found", answer: "Not found in these documents.", citations: [], model: "m" },
@@ -122,6 +127,17 @@ describe("pay on verify", () => {
     expect(row.record.agent).toMatchObject({ token_address: "ccd:test/cis-2:abc", agent_id: "42" });
   });
 
+  it("returns, per citation, the document title, page, exact quote and official source link, plus what was verified", async () => {
+    const body = await (await ask("verified: sources please")).json();
+    expect(body.citations).toEqual([{
+      title: citation.title, filename: "fdic.pdf", page: 12, quote: "Net income was $3.3 billion", source_url: SOURCE, document_sha256: "ab".repeat(32),
+    }]);
+    expect(body.verification).toEqual(verification);
+    const row = (await audit.get(body.audit_id))!;
+    expect(row.record.result.citations[0]).toMatchObject({ title: citation.title, page: 12, quote: citation.quote, source_url: SOURCE });
+    expect(row.record.result.verification).toEqual(verification);
+  });
+
   for (const [question, status] of [["withheld one", "unverified"], ["missing one", "not_found"], ["partly checked", "answered"]] as const) {
     it(`does not charge for ${question} (${status}) but still delivers the response`, async () => {
       const r = await ask(question);
@@ -168,8 +184,10 @@ describe("audit log", () => {
     const head = await (await fetch(`${base}/audit/head`)).json();
     expect(head.record_hash).toBe(rows.at(-1)!.record_hash);
     const tampered = rows.map((r) => ({ ...r }));
-    tampered[1].record_json = tampered[1].record_json.replace("not_charged", "settled");
-    expect(verifyChain(tampered)).toEqual({ ok: false, brokenAt: tampered[1].seq });
+    const free = tampered.findIndex((r) => r.record_json.includes('"not_charged"'));
+    expect(free).toBeGreaterThan(0);
+    tampered[free].record_json = tampered[free].record_json.replace("not_charged", "settled");
+    expect(verifyChain(tampered)).toEqual({ ok: false, brokenAt: tampered[free].seq });
   });
 
   it("serves records publicly", async () => {
@@ -238,6 +256,11 @@ describe("dashboard", () => {
     expect(rows[0]).toMatch(/Verified answer[\s\S]*Charged 0.05 CCD[\s\S]*quote-and-figure\/1/);
     expect(rows[0]).toContain(`href="https://ccdexplorer.io/testnet/transaction/${tx}"`);
     expect(rows[0]).toMatch(/\d{4}-\d\d-\d\d \d\d:\d\d:\d\d UTC/);
+    // the evidence: answer, quote, document and page, a link to the official source at that page, and what was verified
+    expect(rows[0]).toContain("<q>Net income was $3.3 billion</q>");
+    expect(rows[0]).toContain(`${citation.title}, p. 12`);
+    expect(rows[0]).toContain(`href="${SOURCE}"`);
+    expect(rows[0]).toContain("Verifier quote-and-figure/1 · 1 of 1 citation verified · 1 of 1 figure verified");
     // free: no transaction
     expect(rows[1]).toMatch(/Not in the documents[\s\S]*>Free<[\s\S]*none/);
     expect(rows[1]).not.toContain("ccdexplorer.io");
@@ -266,6 +289,37 @@ describe("dashboard parts", () => {
     const html = renderDashboard({ publicUrl: "http://g", network: NETWORK, agentId: "1", tokenAddress: "Tok", sellerAddress: SELLER, price: { amount: "50000", asset: "CCD" }, badge: status, records: [], head: null });
     expect(html).toContain("Badge check unavailable");
     expect(html).toContain("No requests yet.");
+  });
+
+  it("links only to official https sources", () => {
+    expect(officialSourceUrl(SOURCE)).toBe(SOURCE);
+    expect(officialSourceUrl("https://www.sec.gov/files/sec-2025-agency-financial-report.pdf#page=3")).toContain("sec.gov");
+    for (const bad of ["http://fdic.gov/x.pdf", "https://fdic.gov.evil.test/x.pdf", "javascript:alert(1)", "not a url", null, 42]) {
+      expect(officialSourceUrl(bad)).toBeNull();
+    }
+  });
+
+  it("shows an unofficial source as text, never as a link, and escapes quotes", () => {
+    const record = {
+      v: 1, id: "r1", started_at: "2026-12-06T00:00:00.000Z", finished_at: "2026-12-06T00:00:01.000Z",
+      agent: { name: "VerifiedAnswers", network: NETWORK, token_address: null, agent_id: null, endpoint: "http://g/ask" },
+      request: { question: "q?", question_sha256: "0", document_ids: null },
+      result: {
+        status: "answered", billable: true, billing_reason: "", answer: "A <b>1</b>", answer_sha256: null, reason: null,
+        citations: [{ document_id: 1, document_sha256: null, filename: "x.pdf", page: 2, quote: "<img src=x>", title: "X", source_url: "https://evil.test/x.pdf#page=2" }],
+        rejected_citations: 0, documents_checked: [], passages_retrieved: [], model: null, verifier_version: "quote-and-figure/2",
+        engine_release: null, engine_question_id: null, engine_latency_ms: null, verification: null,
+      },
+      payment: { scheme: "exact", network: NETWORK, asset: "CCD", amount: "50000", pay_to: SELLER, payer: null, settlement_status: "settled", transaction: "t", error: null },
+    } as const;
+    const html = renderDashboard({
+      publicUrl: "http://g", network: NETWORK, agentId: "1", tokenAddress: "Tok", sellerAddress: SELLER, price: { amount: "50000", asset: "CCD" },
+      badge: { state: "valid", checkUrl: null, issues: [], checkedAt: "2026-12-06T00:00:00.000Z" }, head: null,
+      records: [{ seq: 1, id: "r1", record: record as never, record_json: "", prev_hash: "0", record_hash: "f".repeat(64) }],
+    });
+    expect(html).not.toContain("evil.test");
+    expect(html).toContain("<q>&lt;img src=x&gt;</q>");
+    expect(html).toContain("A &lt;b&gt;1&lt;/b&gt;");
   });
 
   it("caches the badge check", async () => {
