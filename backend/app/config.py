@@ -14,6 +14,8 @@ class Settings:
     gemini_model: str
     embedder: str           # "gemini" or "hashing"
     embedding_model: str
+    internal_api_key: str = ""   # when set, /api/* (except health) needs the X-Internal-Key header
+    release: str = ""            # deployed git commit, recorded in answers for the audit trail
     max_upload_mb: int = 25
     max_pages: int = 600
     top_k: int = 10
@@ -37,4 +39,6 @@ def load_settings(env=None):
         gemini_model=env.get("GEMINI_MODEL", "").strip().removeprefix("models/"),
         embedder=embedder,
         embedding_model=env.get("GEMINI_EMBEDDING_MODEL", "gemini-embedding-001").strip().removeprefix("models/"),
+        internal_api_key=env.get("INTERNAL_API_KEY", "").strip(),
+        release=(env.get("RELEASE") or env.get("RENDER_GIT_COMMIT") or "").strip()[:40],
     )

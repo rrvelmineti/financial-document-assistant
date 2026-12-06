@@ -1,12 +1,14 @@
 """Offline tests: no test calls a live AI service. Set TEST_DATABASE_URL to run them on PostgreSQL."""
+import hashlib
 import os
 import tempfile
 import unittest
+from dataclasses import replace
 
 from fastapi.testclient import TestClient
 from sqlalchemy import create_engine, text
 
-from app.answer import NOT_FOUND, verify
+from app.answer import NOT_FOUND, VERIFIER_VERSION, verify
 from app.config import load_settings
 from app.answer import build_prompt
 from app.documents import DocumentError, Page, chunk_pages, page_context, read_pages
@@ -204,6 +206,36 @@ class AnswerTests(AppTestCase):
         for raw in (None, [], {"found": "yes"}, {"found": True, "answer": "", "citations": []}):
             with self.subTest(raw=raw):
                 self.assertNotEqual(verify(raw, [], "m")["status"], "answered")
+
+    def test_answer_carries_audit_fields(self):
+        self.client_with(NET_INCOME)
+        self.upload()
+        r = self.ask()
+        self.assertEqual(r["question_id"], 1)
+        self.assertEqual(r["verifier_version"], VERIFIER_VERSION)
+        sha = hashlib.sha256(report_pdf()).hexdigest()
+        self.assertEqual(r["citations"][0]["document_sha256"], sha)
+        self.assertEqual(r["documents"], [{"id": 1, "sha256": sha}])
+
+
+class InternalKeyTests(AppTestCase):
+    """Behind the payment gateway, the engine only answers callers that hold the internal key."""
+
+    def setUp(self):
+        super().setUp()
+        self.settings = replace(self.settings, internal_api_key="s3cret")
+
+    def test_api_needs_the_key_but_health_does_not(self):
+        self.client_with(NET_INCOME)
+        self.assertEqual(self.client.get("/api/health").status_code, 200)
+        self.assertEqual(self.client.get("/api/documents").status_code, 401)
+        self.assertEqual(self.client.post("/api/ask", json={"question": "What was net income?"},
+                                          headers={"X-Internal-Key": "wrong"}).status_code, 401)
+        self.assertEqual(self.client.get("/api/documents", headers={"X-Internal-Key": "s3cret"}).status_code, 200)
+
+    def test_key_is_read_from_the_environment(self):
+        self.assertEqual(load_settings({"INTERNAL_API_KEY": " k "}).internal_api_key, "k")
+        self.assertEqual(load_settings({}).internal_api_key, "")
 
 
 class ReviewAndUsageTests(AppTestCase):

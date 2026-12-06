@@ -157,11 +157,20 @@ class Store:
         return out
 
     def log_question(self, question, result, latency_ms):
+        """Log one question and its outcome. Returns the question's id."""
         with self.engine.begin() as conn:
-            conn.execute(insert(questions).values(
+            return conn.execute(insert(questions).values(
                 asked_at=now(), question=question[:4000], status=result["status"], answer=result.get("answer"),
                 citations=json.loads(json.dumps(result.get("citations", []))), model=result.get("model"),
-                latency_ms=latency_ms))
+                latency_ms=latency_ms)).inserted_primary_key[0]
+
+    def document_hashes(self, doc_ids):
+        """{document id: SHA-256 of the uploaded file} for the given ids."""
+        ids = {int(i) for i in doc_ids}
+        if not ids:
+            return {}
+        with self.engine.connect() as conn:
+            return dict(conn.execute(select(documents.c.id, documents.c.sha256).where(documents.c.id.in_(ids))).all())
 
     def review_queue(self, limit=50):
         """Questions whose answer was withheld or not found, and that no one has reviewed yet (oldest first)."""

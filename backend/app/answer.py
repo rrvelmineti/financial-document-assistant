@@ -12,6 +12,8 @@ import re
 from . import gemini
 
 NOT_FOUND = "Not found in these documents."
+# Bump when the rules in verify() change, so audit records say which rules judged an answer.
+VERIFIER_VERSION = "quote-and-figure/1"
 NUMBER = re.compile(r"\d[\d,]*(?:\.\d+)?")
 
 
