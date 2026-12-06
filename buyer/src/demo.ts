@@ -21,7 +21,7 @@ import { createHash } from "node:crypto";
 import { decodePaymentResponseHeader } from "@x402/fetch";
 import { getExplorerTxUrl } from "@x402/concordium";
 import { startFakeSeller, hijack } from "./fake-seller.js";
-import { countingSigner, knownSellers, type Limits, type Offer, PaymentRefused, payingFetch } from "./pay.js";
+import { countingSigner, knownSellers, type Limits, type Offer, offerPrice, PaymentRefused, payingFetch } from "./pay.js";
 import { type AgentRecord, findSellerByEndpoint, lookupAgent, mcp, type RegisteredSeller, searchAgents, TESTNET_CAIP2, verifyAgent } from "./registry.js";
 import { balanceReader, buyerAccount, ccd } from "./wallet.js";
 import { servicesToWake, wakeServices, warmupTimeoutMs } from "./warmup.js";
@@ -158,7 +158,7 @@ async function main() {
   // Pays only the endpoint verified above, only to its on-chain agentWallet; anything else is refused before signing.
   const pay = payingFetch(account, limits, knownSellers(seller), {
     onOffer: (offer: Offer) =>
-      console.log(dim(`   x402 offer: ${offer.amount} ${offer.asset} to ${offer.payTo} on ${offer.network}; signing a sponsored transfer (not submitted by us)`)),
+      console.log(dim(`   x402 offer: ${offerPrice(offer)} to ${offer.payTo} on ${offer.network}; signing a sponsored transfer (not submitted by us)`)),
   });
 
   await wake(report.endpoint!); // the paid endpoint's services, in case they differ from the card's host
@@ -225,7 +225,7 @@ async function negativeTest(account: ReturnType<typeof buyerAccount>, balance: R
   const signer = countingSigner(account.signer);
   const buyer = { address: account.address, signer };
   const request = { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ question: questions[0] ?? DEMO_QUESTIONS[0] }) };
-  const onOffer = (o: Offer, url: string) => console.log(`   HTTP 402 from ${url}: pay ${o.asset === "CCD" && /^\d+$/.test(o.amount) ? ccd(BigInt(o.amount)) : `${o.amount} ${o.asset}`} to ${o.payTo}`);
+  const onOffer = (o: Offer, url: string) => console.log(`   HTTP 402 from ${url}: pay ${offerPrice(o)} to ${o.payTo}`);
   const onSeller = (s: RegisteredSeller | null) =>
     console.log(dim(s ? `   registry: agent ${s.agent.token_id} serves this endpoint; trust checks ${s.report.ok ? "pass" : "FAIL"}; on-chain agentWallet ${s.report.agentWallet}` : "   registry: no registered agent serves this endpoint"));
   const lookup = (url: string) =>

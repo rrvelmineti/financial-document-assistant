@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { refuse, type Rules } from "../src/pay.js";
+import { offerPrice, refuse, type Rules } from "../src/pay.js";
 import { type AgentRecord, assessTrust, BADGE_EXTENSION, sha256Hex, TESTNET_CAIP2, TRUSTED_REGISTRY } from "../src/registry.js";
 
 const SELLER = "3whdieGHx43KKRwQYbC5pAUdmWZ61B7yreNRU9i36MtdCvajR8";
@@ -77,5 +77,19 @@ describe("payment rules", () => {
     expect(refuse({ ...offer, amount: "100001" }, rules)).toMatch(/budget/);
     expect(refuse({ ...offer, asset: "EURR" }, rules)).toMatch(/asset/);
     expect(refuse({ ...offer, network: "ccd:9dd9ca4d19e9393877d2c44b70f89acb" }, rules)).toMatch(/network/);
+  });
+});
+
+describe("offerPrice (display only)", () => {
+  it("shows a microCCD offer in CCD", () => {
+    expect(offerPrice({ amount: "50000", asset: "CCD" })).toBe("0.05 CCD");
+    expect(offerPrice({ amount: "1", asset: "CCD" })).toBe("0.000001 CCD");
+    expect(offerPrice({ amount: "2500000", asset: "CCD" })).toBe("2.5 CCD");
+    expect(offerPrice({ amount: "3000000", asset: "CCD" })).toBe("3 CCD");
+    expect(offerPrice({ amount: "0", asset: "CCD" })).toBe("0 CCD");
+  });
+  it("leaves other assets and non-integer amounts as they are", () => {
+    expect(offerPrice({ amount: "50000", asset: "EUROe" })).toBe("50000 EUROe");
+    expect(offerPrice({ amount: "0.05", asset: "CCD" })).toBe("0.05 CCD");
   });
 });
