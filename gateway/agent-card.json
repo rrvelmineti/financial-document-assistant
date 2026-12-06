@@ -1,0 +1,128 @@
+{
+  "name": "VerifiedAnswers",
+  "description": "Answers questions about public US federal financial reports (FDIC 2024 annual report financial section, SEC FY2025 agency financial report, FY2025 Financial Report of the US Government). Every answer is checked before it is sold: each quote must appear word for word in the cited page and every figure must appear in the cited text. Buyers pay over x402 on Concordium only when that check passes; withheld and not-found answers are free. Every request writes a hash-chained audit record (EU AI Act Article 12 style).",
+  "url": "https://verifiedanswers-gateway.onrender.com/.well-known/agent-card.json",
+  "version": "1.0.0",
+  "defaultInputModes": [
+    "text/markdown",
+    "application/json"
+  ],
+  "defaultOutputModes": [
+    "text/markdown",
+    "application/json"
+  ],
+  "authentication": {
+    "schemes": []
+  },
+  "skills": [
+    {
+      "id": "verified-financial-answer",
+      "name": "Verified financial answer",
+      "description": "Answer a question from the indexed financial reports with page-level citations; charged only if every quote and figure is verified.",
+      "tags": [
+        "finance",
+        "verification",
+        "citations",
+        "x402",
+        "pay-on-verify"
+      ]
+    }
+  ],
+  "capabilities": {
+    "streaming": false,
+    "pushNotifications": false,
+    "extensions": [
+      {
+        "uri": "https://github.com/google-a2a/a2a-x402/v0.1",
+        "description": "Payments over x402 (exact scheme) on Concordium, fees sponsored by the seller's facilitator.",
+        "required": true,
+        "params": {
+          "network": "ccd:4221332d34e1694168c2a0c0b3fd0f27",
+          "scheme": "exact",
+          "asset": "CCD",
+          "amount": "50000",
+          "payTo": "2z8naD6nBRhyKWaXTvk1xS68EbjEUyhgFWbkDFbWWjCmUKQH2U",
+          "endpoint": "https://verifiedanswers-gateway.onrender.com/ask"
+        }
+      },
+      {
+        "uri": "https://verifiedanswers-gateway.onrender.com/extensions/pay-on-verify/v1",
+        "description": "Pay on verify: the x402 payment is settled only when the answer passes the quote-and-figure verifier.",
+        "required": false,
+        "params": {
+          "verifier": "quote-and-figure/1",
+          "billable": "status == answered and no citation rejected",
+          "free": [
+            "unverified (withheld)",
+            "not_found",
+            "no_ai",
+            "error"
+          ],
+          "price": {
+            "amount": "50000",
+            "asset": "CCD",
+            "decimals": 6
+          },
+          "audit": {
+            "head": "https://verifiedanswers-gateway.onrender.com/audit/head",
+            "record": "https://verifiedanswers-gateway.onrender.com/audit/{audit_id}"
+          }
+        }
+      },
+      {
+        "uri": "https://docs.concordium.com/a2a-extensions/concordium-badge/v1",
+        "description": "Verified by Concordium badge — on-chain agent identity in a CIS-8004 registry",
+        "required": false,
+        "params": {
+          "tokenAddress": "ccd:4221332d34e1694168c2a0c0b3fd0f27/cis-2:JyP9UrFVDuoLXrDcfXPYK",
+          "owner": {
+            "account": "ccd:4221332d34e1694168c2a0c0b3fd0f27:2z8naD6nBRhyKWaXTvk1xS68EbjEUyhgFWbkDFbWWjCmUKQH2U"
+          },
+          "agentWallet": "ccd:4221332d34e1694168c2a0c0b3fd0f27:2z8naD6nBRhyKWaXTvk1xS68EbjEUyhgFWbkDFbWWjCmUKQH2U",
+          "contracts": {
+            "cis8004": "ccd:4221332d34e1694168c2a0c0b3fd0f27:12802.0",
+            "cis8": "ccd:4221332d34e1694168c2a0c0b3fd0f27:12801.0"
+          },
+          "verify": "Resolve tokenAddress via CIS-8004 agent_of; confirm owner + status=Active + card SHA-256 == metadata_hash.",
+          "verification": {
+            "service": "Concordium Agent Registry",
+            "verifyUrl": "https://agent-registry-mcp.concordium.com/v1/badge-check/JyP9UrFVDuoLXrDcfXPYK",
+            "mcp": "https://agent-registry-mcp.concordium.com/mcp",
+            "docs": "https://docs.concordium.com/en/mainnet/technical-reference/agent-registry/concordium-badge.html"
+          }
+        }
+      }
+    ]
+  },
+  "registrations": [
+    {
+      "agentId": 1843,
+      "agentRegistry": "ccd:4221332d34e1694168c2a0c0b3fd0f27:12802.0"
+    }
+  ],
+  "type": "https://eips.ethereum.org/EIPS/eip-8004#registration-v1",
+  "provider": {
+    "organization": "VerifiedAnswers",
+    "url": "https://verifiedanswers-gateway.onrender.com"
+  },
+  "documentationUrl": "https://verifiedanswers-gateway.onrender.com/",
+  "services": [
+    {
+      "name": "x402",
+      "endpoint": "https://verifiedanswers-gateway.onrender.com/ask",
+      "version": "2"
+    },
+    {
+      "name": "agent-card",
+      "endpoint": "https://verifiedanswers-gateway.onrender.com/.well-known/agent-card.json",
+      "version": "1.0"
+    },
+    {
+      "name": "audit-log",
+      "endpoint": "https://verifiedanswers-gateway.onrender.com/audit/head",
+      "version": "1"
+    }
+  ],
+  "x402Support": true,
+  "active": true
+}
