@@ -44,9 +44,9 @@ sheet is PDF page 2 but printed page 72.
 
 ## 6. Retrieval can miss the right page
 
-The offline keyword search found the evidence page for 16 of 20 questions. The misses were
-assessment revenue and the reserve ratio (FDIC), total assets and the audit opinion (SEC): mostly
-table-heavy pages, where many passages look alike. Gemini embeddings are expected to do better;
+The offline keyword search found the evidence page among the top 10 passages for 17 of 20 questions
+(re-run on 6 December 2026). The misses were assessment revenue and the reserve ratio (FDIC) and the
+audit opinion (SEC): mostly table-heavy pages, where many passages look alike. Gemini embeddings are expected to do better;
 `evaluation/run_eval.py --answers` measures it.
 
 If the right passage is not retrieved, the assistant should say "not found". **"Not found" means

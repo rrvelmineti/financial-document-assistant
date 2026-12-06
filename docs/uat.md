@@ -21,7 +21,7 @@ PostgreSQL 17 and on Windows with SQLite). Cases 17 and 18 need a Gemini key and
 | 13 | US-5 | Model reports the answer is not in the passages | "Not in these documents" | As expected | Pass |
 | 14 | US-6 | Delete a document; restart the app | Passages leave the index; index rebuilt from the database on restart | As expected | Pass |
 | 15 | US-6 | Ask a question | Logged with outcome, model and time | Logged | Pass |
-| 16 | US-7 | `python evaluation/run_eval.py` (offline) | Retrieval recall reported for 20 questions | 16 of 20 | Pass |
+| 16 | US-7 | `python evaluation/run_eval.py` (offline) | Retrieval recall reported for 20 questions | 17 of 20 (top 10 passages, re-run 6 December 2026) | Pass |
 | 17 | US-7 | `python evaluation/run_eval.py --answers` with a Gemini key | Answer, citation and not-found accuracy reported | | Not yet run |
 | 18 | US-2, US-3 | Upload the three reports in the browser with a Gemini key and ask 3 of the evaluation questions | Verified answers with highlighted source lines | | Not yet run |
 | 19 | Rollout | Ask 3 questions (answered, not found, withheld); open the review queue | Only the not-found and withheld questions are listed | As expected | Pass |

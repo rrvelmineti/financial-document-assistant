@@ -192,8 +192,8 @@ Measured on this branch: **33 backend tests pass** (Python 3.13, SQLite) and **6
 | Review and usage (6) | queue lists only `not_found` and `unverified`; a reviewed question leaves the queue; the latest review wins; bad decision, missing question or empty reviewer rejected; usage counts and shares; empty usage report |
 
 **`backend/tests/test_go_live.py` (6 tests):** GO on a good summary; NO-GO on one invented answer or on low
-accuracy; a failing non-blocking check doesn't block; a retrieval-only run is NOT READY; the committed
-`retrieval-hashing.json` produces NOT READY and the text "16 of 20 (80%)".
+accuracy; a failing non-blocking check doesn't block; a retrieval-only run is NOT READY; an offline summary written to its own temporary file produces NOT READY
+and the text "16 of 20 (80%)"; nothing in the tests reads `evaluation/results/`, so re-running the evaluation can't break them.
 
 **`frontend/src/highlight.test.ts` (6 tests):** highlight a quote; ignore line breaks, extra spaces and case;
 split words and spaced-out letters; curly apostrophes; several quotes with overlaps merged; no match leaves the passage unmarked.
@@ -206,7 +206,7 @@ output not checked), and frontend `npm ci`, `npm test` and `npm run build`. No l
 
 | Run | Retrieval | Answers | Citations | Unanswerable declined | False answers | Gate |
 | --- | --- | --- | --- | --- | --- | --- |
-| `retrieval-hashing` (2026-11-05, **top_k 6**) | 16/20 | – | – | – | – | NOT READY |
+| `retrieval-hashing` (2026-12-06, top_k 10) | 17/20 | – | – | – | – | NOT READY |
 | `answers-hashing` (2026-11-07, top_k 10, `gemini-3.5-flash-lite` answers, hashing retrieval) | 17/20 | 14/20 | 15/20 | 4/5 | 0 | **NO-GO** (`go-live.md`) |
 
 Gemini-embedding retrieval has never been measured.
@@ -246,12 +246,11 @@ Items marked **confirmed** were reproduced on this branch with a scratch copy of
 3. **Unknown API paths return the web page (confirmed).** When `frontend/dist` exists, the catch-all
    `GET /{path:path}` (`main.py:105-107`) answers `GET /api/does-not-exist` with 200 `text/html`
    instead of 404.
-4. **Re-running the offline evaluation breaks a test (confirmed).** `test_go_live.py:47` asserts "16 of 20" from
-   the committed `retrieval-hashing.json`, which was produced with top_k 6. With today's top_k 10,
-   `python evaluation/run_eval.py` rewrites that file with **17 of 20**, and the test then fails. CI passes only
-   because it runs the eval after the tests.
+4. **Fixed: re-running the offline evaluation broke a test.** `test_go_live.py` used to assert "16 of 20" from
+   the committed `retrieval-hashing.json` (produced with top_k 6). It now writes its own results file, and a guard
+   test fails if the go-live tests ever read `evaluation/results/`. The committed run was redone with top_k 10: 17 of 20.
 5. **Stale and contradictory docs and artifacts.**
-   - The README says "top 6 passages" and reports 16/20 retrieval. The code uses top_k 10 (`config.py:19`).
+   - Fixed: the README, UAT and risk note now say top 10 passages and 17 of 20, matching `config.py` and the committed run.
    - The README "How an answer is made" table omits the `error` status. The `questions.status` comment (`store.py:42`) also omits it.
    - `go_live.py` defaults to `results/answers-gemini.json` (`go_live.py:18`), which doesn't exist. Running
      `python evaluation/go_live.py` as the README says would overwrite the committed **NO-GO** `go-live.md` with NOT READY.

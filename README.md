@@ -39,7 +39,7 @@ handover, is in the [implementation playbook](docs/implementation-playbook.md).
 ```
 PDF ─> text by page ─> passages (never cross a page) ─> embeddings ─> FAISS
                                                                         │
-question ─> embedding ─> top 6 passages ─> Gemini: answer + exact quotes (JSON)
+question ─> embedding ─> top 10 passages ─> Gemini: answer + exact quotes (JSON)
                                                         │
                                        verify: quote is in its passage?
                                                every figure is in a cited passage?
@@ -63,7 +63,7 @@ documents (checked by searching all 410 pages).
 
 | Measure | Result |
 | --- | --- |
-| Retrieval, offline keyword search: evidence page in the top 6 passages | **16 of 20** ([results](evaluation/results/retrieval-hashing.md)) |
+| Retrieval, offline keyword search: evidence page in the top 10 passages | **17 of 20** ([results](evaluation/results/retrieval-hashing.md)) |
 | Retrieval, Gemini embeddings | Run `python evaluation/run_eval.py --answers` |
 | Answer accuracy, citation accuracy, unanswerable questions declined | Run `python evaluation/run_eval.py --answers` |
 
@@ -148,8 +148,8 @@ evaluation, and the frontend tests and build.
   - PDF extraction splits words and spaces out letters, so exact quote matching would have rejected
     correct answers. Matching now ignores whitespace on both server and interface.
   - Statement tables lose their year headers and units. A first fix put them into the passage text,
-    which lowered retrieval from 16 to 15 of 20; they are now stored separately and shown to the
-    model, restoring 16 of 20.
+    which lowered retrieval from 16 to 15 of 20 (measured with the top 6 passages at the time); they are
+    now stored separately and shown to the model, restoring 16 of 20. With today's top 10 it is 17 of 20.
   - The verifier first rejected a correct answer because it repeated the year from the question.
     Numbers from the question are now allowed.
   - In the first interface, two quotes from one passage showed the passage twice; they now share one
