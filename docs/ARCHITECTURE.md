@@ -380,3 +380,14 @@ buyer                                gateway                               verif
   (default `buyer/proofs/demo-buyer.json`), and only if it is bound to the buyer's own address.
 - The PAYMENT-SIGNATURE header grows by about 5 KB with an adult-only proof. The gateway's Node server allows
   64 KiB of headers (default 16 KiB; Render's edge passes up to that).
+
+### In the Agent Card
+
+- The card carries a third extension, `<gateway>/extensions/concordium-identity/v1` (`gateway/src/identity-card.ts`).
+  Its params name the seller proof's URL, account, facts and binding, and the buyer requirement: `required`, the
+  x402 extension key `concordium-buyer-proof`, facts, binding, and the two refusal reasons. They also give the
+  network, identity providers, verifier and audit field. The extension is `required: true` when buyer proofs are.
+- The gateway serves the extension's spec at that URI from its own config, including `card_extension`, the exact
+  block. `npm run make-card` fetches it from the deployed gateway rather than rebuilding it, so the card cannot
+  claim a requirement the gateway does not enforce. A test checks that the block states the same facts, verifier,
+  issuers and network as the 402's declaration, and matches `render.yaml`.

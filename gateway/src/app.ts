@@ -33,6 +33,7 @@ import type { Config } from "./config.js";
 import { badgeChecker, DASHBOARD_RECORDS, renderDashboard } from "./dashboard.js";
 import { MCP_PATH, MCP_TOOL, mcpRouter } from "./mcp.js";
 import { SELLER_PROOF_PATH } from "./identity.js";
+import { IDENTITY_EXTENSION_PATH, identityExtensionDoc } from "./identity-card.js";
 import { type ProveDeps, proveRouter } from "./prove.js";
 import { type TryDeps, tryRouter } from "./try.js";
 
@@ -150,6 +151,7 @@ export function createApp({ config, facilitator, audit, engineFetch = fetch, age
       try_it: `${config.publicUrl}/try`,
       prove: `${config.publicUrl}/prove`,
       seller_identity_proof: `${config.publicUrl}${SELLER_PROOF_PATH}`,
+      identity_extension: `${config.publicUrl}${IDENTITY_EXTENSION_PATH}`,
     });
   });
 
@@ -204,6 +206,11 @@ export function createApp({ config, facilitator, audit, engineFetch = fetch, age
           "response's receipt_token as the X-VA-Receipt header to the record URL, and can check the commitment.",
       },
     });
+  });
+  // The spec behind the card's Concordium identity extension URI; make-card copies its card_extension.
+  app.get(IDENTITY_EXTENSION_PATH, (_req, res) => {
+    res.setHeader("Cache-Control", "no-store");
+    res.json(identityExtensionDoc(config));
   });
   app.get("/.well-known/agent-card.json", sendCard);
   app.get(SELLER_PROOF_PATH, (_req, res) => {

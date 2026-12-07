@@ -7,10 +7,15 @@
  * The Concordium-specific blocks (badge extension, registrations, CAIP ids) come from the hosted
  * MCP's build_agent_card, so they match what the badge checker expects. We add the ERC-8004 fields
  * and our payment extensions, then commit + deploy the file and run `npm run pin`.
+ *
+ * The Concordium identity extension (seller proof, buyer-proof requirement) is copied from the deployed
+ * gateway's GET /extensions/concordium-identity/v1 (`card_extension`), so the card states what the gateway
+ * enforces. Deploy the gateway code first; the first call can take ~50 s while Render wakes it.
  */
 import { writeFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { sha256Hex } from "../src/audit.js";
+import { IDENTITY_EXTENSION_PATH } from "../src/identity-card.js";
 import { MCP_PATH, MCP_TOOL } from "../src/mcp.js";
 import { CAIP2, cardUrl, env, mcp } from "./lib.js";
 
@@ -21,12 +26,26 @@ const priceAmount = process.env.PRICE_AMOUNT || "50000";
 const priceAsset = process.env.PRICE_ASSET || "CCD";
 const agentUri = cardUrl(publicUrl);
 
+/** The identity extension block, exactly as the deployed gateway states it. */
+async function identityExtension(): Promise<{ uri: string; required: boolean; params: { buyerProof: { required: boolean; facts: string[] } } }> {
+  const url = `${publicUrl}${IDENTITY_EXTENSION_PATH}`;
+  const res = await fetch(url, { signal: AbortSignal.timeout(120_000) });
+  if (!res.ok) throw new Error(`${url} answered ${res.status}: deploy the gateway with the identity extension first.`);
+  const ext = (await res.json())?.card_extension;
+  if (ext?.uri !== url || !ext?.params?.buyerProof) throw new Error(`${url} did not return a card_extension for this gateway.`);
+  if (ext.params.sellerProof?.account !== owner) throw new Error(`The gateway's seller account is not SELLER_ADDRESS (${owner}).`);
+  return ext;
+}
+const identity = await identityExtension();
+
 const description =
   "Answers questions about public US federal financial reports (FDIC 2024 annual report financial section, SEC FY2025 agency financial report, " +
   "FY2025 Financial Report of the US Government). Every answer is checked before it is sold: each quote must appear word for word in the cited " +
   "page and every figure must appear in the cited text. Each citation links to the official source PDF at the cited page. Buyers pay over x402 " +
   "on Concordium only when that check passes; withheld and not-found answers are free. Available as POST /ask and as the paid MCP tool " +
-  "ask_verified at /mcp. Every request writes a hash-chained audit record (EU AI Act Article 12 style).";
+  "ask_verified at /mcp. Every request writes a hash-chained audit record (EU AI Act Article 12 style). The seller proves in zero knowledge " +
+  "(Concordium ID) that a verified adult stands behind its account" +
+  (identity.required ? ", and buyers must attach the same kind of proof for their paying account." : ".");
 
 const built = await mcp<{ agent_card_json: string; token_address: string }>("build_agent_card", {
   name: "VerifiedAnswers",
@@ -42,7 +61,7 @@ const built = await mcp<{ agent_card_json: string; token_address: string }>("bui
       description:
         "Answer a question from the indexed financial reports with page-level citations (title, page, exact quote, official source link); " +
         "charged only if every quote and figure is verified. Over HTTP (POST /ask) or MCP (tool ask_verified).",
-      tags: ["finance", "verification", "citations", "x402", "pay-on-verify", "mcp"],
+      tags: ["finance", "verification", "citations", "x402", "pay-on-verify", "mcp", "zk-identity"],
       examples: ["What was the FDIC's net income in 2024?", "What was the US government's net cost of operations in FY2025?"],
     },
   ],
@@ -84,6 +103,7 @@ card.capabilities.extensions.push(
       mcp: mcpEndpoint,
     },
   },
+  identity,
 );
 
 // Final pass through Concordium's own badge tool, so the badge block is exactly in the form its
@@ -100,4 +120,5 @@ writeFileSync(out, bytes);
 console.log(`Wrote ${out}`);
 console.log(`  badge (token address): ${built.token_address}`);
 console.log(`  sha256: ${sha256Hex(bytes)}`);
+console.log(`  identity: facts ${identity.params.buyerProof.facts.join(",")}; buyer proof ${identity.required ? "required" : "not required"}`);
 console.log("Next: commit and deploy the gateway with this file, then run npm run pin.");

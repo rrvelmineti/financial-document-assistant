@@ -102,7 +102,14 @@ If gRPC to the node on port 20000 is blocked (for example in a cloud session beh
    npm run make-card
    ```
 
-   This writes `gateway/agent-card.json`: the ERC-8004 registration plus A2A card, the Verified by Concordium badge, the x402 extension and the pay-on-verify extension.
+   This writes `gateway/agent-card.json`: the ERC-8004 registration plus A2A card, the Verified by Concordium badge, the x402 extension, the pay-on-verify extension and the Concordium identity extension.
+
+   The identity extension (`<gateway>/extensions/concordium-identity/v1`) advertises the seller's zero-knowledge proof
+   at `/.well-known/concordium-proof.json` and whether buyers must attach theirs (`REQUIRE_BUYER_PROOF`, with the
+   `PROOF_FACTS` facts). `make-card` copies that block from the deployed gateway's
+   `GET /extensions/concordium-identity/v1` (`card_extension`), so the card states what the gateway enforces. Deploy
+   the gateway code first, and run `make-card` again (then deploy, pin and check the badge) whenever
+   `REQUIRE_BUYER_PROOF` or `PROOF_FACTS` changes on the gateway.
 
 3. **Deploy the card.** Commit and push it:
 
