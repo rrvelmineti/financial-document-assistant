@@ -6,6 +6,8 @@
  *                the engine answers, and the payment is settled only if the answer is billable.
  *                Free outcomes skip settlement, so the buyer's transaction is never submitted.
  *   GET  /.well-known/agent-card.json   the Agent Card, served byte for byte (its hash is on chain).
+ *   GET  /.well-known/concordium-proof.json   the seller's zero-knowledge identity proof (made on /prove): buyers
+ *                check it before they pay (bound to this origin and payTo; x402 issue #4182).
  *   GET  /audit/:id, /audit/head, /audit?after=&limit=   the hash-chained audit log, private by default: anyone
  *                sees hashes, verdict, charge and transaction; the payer opens its own record with its receipt
  *                (X-VA-Receipt), the operator every record with ADMIN_TOKEN, and the demo buyer's records are public.
@@ -29,6 +31,7 @@ import { type EngineResult, guardFaultInjection } from "./billing.js";
 import type { Config } from "./config.js";
 import { badgeChecker, DASHBOARD_RECORDS, renderDashboard } from "./dashboard.js";
 import { MCP_PATH, MCP_TOOL, mcpRouter } from "./mcp.js";
+import { SELLER_PROOF_PATH } from "./identity.js";
 import { type ProveDeps, proveRouter } from "./prove.js";
 import { type TryDeps, tryRouter } from "./try.js";
 
@@ -42,6 +45,8 @@ export interface AppDeps {
   audit: AuditStore;
   engineFetch?: typeof fetch;
   agentCard?: Buffer | null;
+  /** The seller's identity proof file (made on /prove), served as is. */
+  sellerProof?: Buffer | null;
   /** Fetch for Concordium's public badge check on the dashboard. */
   badgeFetch?: typeof fetch;
   /** The public "Try it" page (GET /try). Omitted: the page is shown as not enabled. */
@@ -50,7 +55,7 @@ export interface AppDeps {
   prove?: Omit<ProveDeps, "config">;
 }
 
-export function createApp({ config, facilitator, audit, engineFetch = fetch, agentCard = null, badgeFetch = fetch, tryIt = { tryConfig: null }, prove = {} }: AppDeps) {
+export function createApp({ config, facilitator, audit, engineFetch = fetch, agentCard = null, sellerProof = null, badgeFetch = fetch, tryIt = { tryConfig: null }, prove = {} }: AppDeps) {
   const pending = new Map<string, { draft: Draft; receiptSha256: string; timer: NodeJS.Timeout }>();
   const accessOf = (req: Request) =>
     accessFrom({ authorization: req.header("authorization"), receipt: req.header(RECEIPT_HEADER) }, config);
@@ -139,6 +144,7 @@ export function createApp({ config, facilitator, audit, engineFetch = fetch, age
       dashboard: `${config.publicUrl}/dashboard`,
       try_it: `${config.publicUrl}/try`,
       prove: `${config.publicUrl}/prove`,
+      seller_identity_proof: `${config.publicUrl}${SELLER_PROOF_PATH}`,
     });
   });
 
@@ -195,6 +201,13 @@ export function createApp({ config, facilitator, audit, engineFetch = fetch, age
     });
   });
   app.get("/.well-known/agent-card.json", sendCard);
+  app.get(SELLER_PROOF_PATH, (_req, res) => {
+    if (!sellerProof) return void res.status(404).json({ error: "No seller identity proof yet: make one on /prove." });
+    res.setHeader("Content-Type", "application/json");
+    res.setHeader("Cache-Control", "public, max-age=300");
+    res.setHeader("Access-Control-Allow-Origin", "*");
+    res.end(sellerProof);
+  });
   app.get("/agent-card.json", sendCard);
 
   app.get("/audit/head", async (_req, res) => {

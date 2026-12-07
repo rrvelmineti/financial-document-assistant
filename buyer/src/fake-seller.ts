@@ -19,6 +19,9 @@ export interface FakeSellerOptions {
   onPayment?: (header: string) => void;
 }
 
+/** Where a seller serves its zero-knowledge identity proof (x402 issue #4182). */
+const PROOF_PATH = "/.well-known/concordium-proof.json";
+
 export interface FakeSeller {
   /** The fake's paid endpoint, http://127.0.0.1:<port>/ask. */
   url: string;
@@ -26,6 +29,8 @@ export interface FakeSeller {
   offers: () => number;
   /** Requests that carried a signed payment (PAYMENT-SIGNATURE or X-PAYMENT). */
   payments: () => number;
+  /** Serve this identity proof at /.well-known/concordium-proof.json (null: 404, the default). */
+  serveProof: (proof: unknown) => void;
   close: () => Promise<void>;
 }
 
@@ -34,9 +39,14 @@ export async function startFakeSeller(options: FakeSellerOptions): Promise<FakeS
   let offers = 0;
   let payments = 0;
   let url = "";
+  let proof: unknown = null;
 
   const handle = (req: IncomingMessage, res: ServerResponse) => {
     req.resume();
+    if (req.method === "GET" && req.url === PROOF_PATH) {
+      if (proof === null) return void res.writeHead(404, { "content-type": "application/json" }).end(JSON.stringify({ error: "no proof" }));
+      return void res.writeHead(200, { "content-type": "application/json" }).end(JSON.stringify(proof));
+    }
     const header = req.headers["payment-signature"] ?? req.headers["x-payment"];
     if (header) {
       payments++;
@@ -62,6 +72,7 @@ export async function startFakeSeller(options: FakeSellerOptions): Promise<FakeS
     url,
     offers: () => offers,
     payments: () => payments,
+    serveProof: (p) => void (proof = p),
     close: () => new Promise<void>((resolve) => server.close(() => resolve())),
   };
 }

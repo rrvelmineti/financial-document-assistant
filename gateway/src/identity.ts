@@ -15,7 +15,8 @@
  * Concordium's hosted testnet verifier check the cryptography against the chain (it does NOT check the challenge,
  * the statements or the issuer: we do), and that the credential belongs to the expected account.
  *
- * The same module is in buyer/src/identity.ts (the packages share no code): keep the two identical.
+ * The same module is in gateway/src/identity.ts and buyer/src/identity.ts (the packages share no code): keep
+ * the two identical (a test in each package checks this).
  */
 import { createHash } from "node:crypto";
 import { AccountAddress } from "@concordium/web-sdk";

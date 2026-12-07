@@ -28,9 +28,10 @@ import { faultOutcome, parseDemoArgs } from "./fault.js";
 import { startFakeSeller, hijack } from "./fake-seller.js";
 import { citationLines, verificationLine } from "./format.js";
 import { countingSigner, knownSellers, type Limits, type Offer, offerPrice, PaymentRefused, payingFetch } from "./pay.js";
-import { askOne, discover, type Emit, makeWaker, payEvents, trustEvent, trustSeller } from "./purchase.js";
+import { askOne, checkSellerIdentity, discover, type Emit, makeWaker, payEvents, trustEvent, trustSeller } from "./purchase.js";
 import { DEMO_QUESTIONS } from "./questions.js";
 import { assertRegistryOn, findSellerByEndpoint, type RegisteredSeller, TESTNET_CAIP2 } from "./registry.js";
+import { sellerProofChecker, sellerProofUrl } from "./seller-identity.js";
 import { balanceReader, buyerAccount, ccd } from "./wallet.js";
 import { warmupTimeoutMs } from "./warmup.js";
 
@@ -66,6 +67,12 @@ const narrate: Emit = (e) => {
     case "trust":
       for (const c of e.checks) console.log(`   ${c.ok ? green("✓") : red("✗")} ${c.name} ${dim(c.detail)}`);
       return;
+    case "seller_identity":
+      console.log(dim(`   GET ${e.proofUrl}; required: ${e.required.join(", ")}`));
+      for (const c of e.checks) console.log(`   ${c.ok ? green("✓") : red("✗")} ${c.name} ${dim(c.detail)}`);
+      return console.log(e.ok
+        ? green(`   Seller identity proven in zero knowledge: ${e.facts.join(", ")}${e.validTo ? ` (ID document valid until at least ${e.validTo})` : ""}; nothing revealed.`)
+        : red(`   seller_identity_not_verified: ${e.reason}. Refusing to pay this seller.`));
     case "offer":
       return console.log(dim(`   x402 offer: ${e.price} to ${e.payTo} on ${e.network}; signing a sponsored transfer (not submitted by us)`));
     case "vetted":
@@ -143,12 +150,17 @@ async function main() {
   }
   console.log(green(`   Trusted. Badge: https://agent-registry-mcp.concordium.com/v1/check-badge/${tokenAddress}?network=testnet`));
 
-  // Pays only the endpoint verified above, only to its on-chain agentWallet; anything else is refused before signing.
-  const pay = payingFetch(account, limits, knownSellers(seller), payEvents(narrate));
+  step(4, "Check the seller's zero-knowledge identity proof (Concordium Web3 ID, before paying anyone)");
+  const sellerIdentity = sellerProofChecker();
+  await checkSellerIdentity(seller, sellerIdentity, network, narrate).catch(() => process.exit(1));
+
+  // Pays only the endpoint verified above, only to its on-chain agentWallet, only with a valid seller proof;
+  // anything else is refused before signing.
+  const pay = payingFetch(account, limits, knownSellers(seller), { ...payEvents(narrate), sellerIdentity });
 
   await wake(report.endpoint!); // the paid endpoint's services, in case they differ from the card's host
 
-  step(4, `Ask, paying only for verified answers (buyer ${account.address})`);
+  step(5, `Ask, paying only for verified answers (buyer ${account.address})`);
   const start = await balance(account.address);
   console.log(`   balance: ${ccd(start)}`);
 
@@ -157,12 +169,12 @@ async function main() {
     paid += (await askOne(question, { pay, balance, address: account.address, network, endpoint: report.endpoint! }, narrate)).paid;
   }
 
-  step(5, "Summary");
+  step(6, "Summary");
   const end = await balance(account.address);
   console.log(`   asked ${questions.length}, paid for verified answers: ${ccd(paid)}; balance ${ccd(start)} → ${ccd(end)}`);
   console.log(dim("   Fees were sponsored by the seller's facilitator: the buyer spends only the price of verified answers."));
 
-  let next = 6;
+  let next = 7;
   if (negative) await negativeTest(account, balance, limits, seller, next++);
   if (fault) await faultDemo(account, balance, pay, report.endpoint!, next++);
 }
@@ -204,15 +216,17 @@ async function faultDemo(account: ReturnType<typeof buyerAccount>, balance: Retu
 }
 
 /**
- * Step 6 (optional): two fake sellers that answer with a valid-looking x402 402. The buyer must refuse both
+ * Optional step: three fake sellers that answer with a valid-looking x402 402. The buyer must refuse all three
  * after reading the offer and before its key signs anything, and its balance must not move.
  *   a) an endpoint that is not in the Agent Registry at all;
  *   b) the registered agent's own endpoint answered by an impostor asking to be paid to another account
  *      (simulated: the buyer's request for that URL is routed to a local fake, as a hijacked DNS entry or a
- *      compromised proxy would do). The registry lookup and trust checks are real and live.
+ *      compromised proxy would do). The registry lookup and trust checks are real and live;
+ *   c) the registered agent's own endpoint and payTo, but without a zero-knowledge identity proof (its
+ *      /.well-known/concordium-proof.json routed to the same impostor, which has none).
  */
 async function negativeTest(account: ReturnType<typeof buyerAccount>, balance: ReturnType<typeof balanceReader>, limits: Limits, seller: RegisteredSeller, n: number) {
-  step(n, "Negative test: two sellers the buyer must refuse before signing anything");
+  step(n, "Negative test: three sellers the buyer must refuse before signing anything");
   const signer = countingSigner(account.signer);
   const buyer = { address: account.address, signer };
   const request = { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ question: questions[0] ?? DEMO_QUESTIONS[0] }) };
@@ -229,6 +243,7 @@ async function negativeTest(account: ReturnType<typeof buyerAccount>, balance: R
 
   const fakeA = await startFakeSeller({ payTo: IMPOSTOR, network });
   const fakeB = await startFakeSeller({ payTo: IMPOSTOR, network });
+  const fakeC = await startFakeSeller({ payTo: seller.report.agentWallet!, network });
   const registered = seller.report.endpoint!;
   const outcomes: boolean[] = [];
   const expectRefusal = async (attempt: Promise<Response>) => {
@@ -249,17 +264,22 @@ async function negativeTest(account: ReturnType<typeof buyerAccount>, balance: R
     console.log(`\n   ${bold("b)")} Registered agent ${seller.agent.token_id}, but its 402 asks to pay ${IMPOSTOR} instead of its agentWallet`);
     console.log(dim(`   simulated: requests for ${registered} are routed to an impostor at ${fakeB.url} (a hijacked DNS entry or proxy)`));
     await expectRefusal(payingFetch(buyer, limits, lookup, { onOffer, onSeller, fetchImpl: hijack(registered, fakeB.url) })(registered, request));
+
+    console.log(`\n   ${bold("c)")} Registered agent ${seller.agent.token_id}, right payTo, but no zero-knowledge identity proof`);
+    console.log(dim(`   simulated: ${registered} and ${sellerProofUrl(registered)} are routed to an impostor at ${fakeC.url} that has no proof`));
+    const noProof = sellerProofChecker({ fetchImpl: hijack(sellerProofUrl(registered), sellerProofUrl(fakeC.url)) });
+    await expectRefusal(payingFetch(buyer, limits, lookup, { onOffer, onSeller, fetchImpl: hijack(registered, fakeC.url), sellerIdentity: noProof })(registered, request));
   } finally {
-    await Promise.all([fakeA.close(), fakeB.close()]);
+    await Promise.all([fakeA.close(), fakeB.close(), fakeC.close()]);
   }
 
   const end = await balance(account.address);
-  const received = fakeA.payments() + fakeB.payments();
+  const received = fakeA.payments() + fakeB.payments() + fakeC.payments();
   const unchanged = start !== null && end === start;
   console.log(`\n   signatures made with the buyer's key: ${signer.signatures()}; signed payments received by the fake sellers: ${received}`);
   console.log(`   buyer balance: ${ccd(start)} → ${ccd(end)} ${unchanged ? green("(unchanged)") : red(start === null || end === null ? "(could not read)" : "(CHANGED)")}`);
-  const passed = outcomes.length === 2 && outcomes.every(Boolean) && signer.signatures() === 0 && received === 0 && unchanged;
-  console.log(passed ? green("   Negative test passed: both refused before signing, nothing paid.") : red("   Negative test FAILED."));
+  const passed = outcomes.length === 3 && outcomes.every(Boolean) && signer.signatures() === 0 && received === 0 && unchanged;
+  console.log(passed ? green("   Negative test passed: all three refused before signing, nothing paid.") : red("   Negative test FAILED."));
   if (!passed) process.exitCode = 1;
 }
 

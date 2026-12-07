@@ -19,9 +19,10 @@ import { MemoryAuditStore, verifyChain } from "../src/audit.js";
 import { type Config, DEFAULT_TRUSTED_REGISTRY, parseRegistry } from "../src/config.js";
 import { cleanQuestion, loadDemoQuestions, loadTryConfig, parseDemoQuestions, redact, RunGate, type Runner, runnerScript, type TryConfig } from "../src/try.js";
 import { DEMO_QUESTIONS } from "../../buyer/src/questions.js";
+import { ACCOUNT, fakeVerifier, sellerProof } from "./fixtures/identity/synthetic.js";
 
 const NETWORK = CONCORDIUM_TESTNET_CAIP2;
-const SELLER = "3whdieGHx43KKRwQYbC5pAUdmWZ61B7yreNRU9i36MtdCvajR8";
+const SELLER = ACCOUNT; // the account the fixture identity credential opened (its seller proof belongs to it)
 const FEE_PAYER = "4nkWEqH5534jL4LkSQAuL6zZdZugaU171DXqVvWB7uHbecuYS6";
 const BUYER = "3kBx2h5Y2veb4hZgAJWPrr8RyQESKm5TjzF3ti1QQ4VSYLwK1G";
 const BUYER_DIR = resolve(__dirname, "../../buyer");
@@ -69,12 +70,15 @@ class FakeFacilitator implements FacilitatorClient {
 }
 
 /** A gateway app on its own port, with the "Try it" page wired as given. */
-async function gateway(tryIt: Parameters<typeof createApp>[0]["tryIt"], over: Partial<Config> = {}, extra: { engineFetch?: typeof fetch; agentCard?: (base: string) => Buffer } = {}) {
+async function gateway(
+  tryIt: Parameters<typeof createApp>[0]["tryIt"], over: Partial<Config> = {},
+  extra: { engineFetch?: typeof fetch; agentCard?: (base: string) => Buffer; sellerProof?: (base: string) => Buffer } = {},
+) {
   const facilitator = new FakeFacilitator();
   const audit = new MemoryAuditStore();
   let app: ReturnType<typeof createApp>;
   const base = await listen((req, res) => app(req as any, res as any));
-  app = createApp({ config: baseConfig(base, over), facilitator, audit, engineFetch: extra.engineFetch, agentCard: extra.agentCard?.(base) ?? null, tryIt });
+  app = createApp({ config: baseConfig(base, over), facilitator, audit, engineFetch: extra.engineFetch, agentCard: extra.agentCard?.(base) ?? null, sellerProof: extra.sellerProof?.(base) ?? null, tryIt });
   return { base, facilitator, audit };
 }
 
@@ -301,7 +305,8 @@ const cardFor = (base: string) =>
 describe("Try it, end to end: the real demo buyer pays this gateway's public POST /ask", () => {
   let g: Awaited<ReturnType<typeof gateway>>;
   const registryCalls: string[] = [];
-  const urls = { registry: "", walletProxy: "" };
+  const urls = { registry: "", walletProxy: "", verifier: "" };
+  const verifier = fakeVerifier();
 
   beforeAll(async () => {
     if (!existsSync(runnerScript(tryEnv()))) throw new Error("Build the buyer first: npm ci --prefix ../buyer && npm run build --prefix ../buyer");
@@ -325,16 +330,29 @@ describe("Try it, end to end: the real demo buyer pays this gateway's public POS
       res.setHeader("content-type", "application/json");
       res.end(req.url!.startsWith("/v0/accNonce/") ? JSON.stringify({ nonce: 7, allFinal: true }) : JSON.stringify({ finalizedBalance: { accountAmount: "100000000" } }));
     });
-    Object.assign(urls, { registry, walletProxy });
-    const tryConfig = tryEnv({ CONCORDIUM_MCP_URL: `${registry}/mcp`, CCD_WALLET_PROXY_URL: walletProxy, WARMUP_SECONDS: "0" });
-    g = await gateway({ tryConfig, confirmWaitMs: 2_000 }, {}, { engineFetch, agentCard: (base) => (card = cardFor(base)) });
+    // Concordium's Web3 ID verifier (POST /v0/verify), answering as the hosted one does.
+    const verifierBase = await listen(async (req, res) => {
+      let raw = "";
+      for await (const c of req) raw += c;
+      const answer = await verifier.fetchImpl(`${verifierBase}/v0/verify`, { method: "POST", body: raw });
+      res.writeHead(answer.status, { "content-type": "application/json" });
+      res.end(await answer.text());
+    });
+    Object.assign(urls, { registry, walletProxy, verifier: `${verifierBase}/v0/verify` });
+    const tryConfig = tryEnv({ CONCORDIUM_MCP_URL: `${registry}/mcp`, CCD_WALLET_PROXY_URL: walletProxy, WARMUP_SECONDS: "0", CONCORDIUM_VERIFIER_URL: urls.verifier });
+    g = await gateway({ tryConfig, confirmWaitMs: 2_000 }, {}, {
+      engineFetch, agentCard: (base) => (card = cardFor(base)),
+      // The seller's proof as /prove makes it: bound to this gateway's origin and payTo.
+      sellerProof: (base) => Buffer.from(JSON.stringify(sellerProof({ origin: new URL(base).origin, payTo: SELLER, today: new Date() }))),
+    });
   });
 
   it("streams every step of a charged purchase, and the payment went through POST /ask and the facilitator", async () => {
+    const verifierCalls = verifier.calls.length;
     const r = await run(g.base, "What was the U.S. government's budget deficit for fiscal year 2025?");
     expect(r.status).toBe(200);
     const types = r.events.map((e) => e.type);
-    const order = ["start", "search", "candidate", "trust", "balance", "question", "offer", "vetted", "signed", "answer", "audit", "confirmed", "end"];
+    const order = ["start", "search", "candidate", "trust", "seller_identity", "balance", "question", "offer", "vetted", "signed", "answer", "audit", "confirmed", "end"];
     expect(types.filter((t) => order.includes(t))).toEqual(order);
     expect(types).not.toContain("error");
 
@@ -342,6 +360,11 @@ describe("Try it, end to end: the real demo buyer pays this gateway's public POS
     expect(by("candidate")).toMatchObject({ agentId: "1843" });
     expect(by("trust")).toMatchObject({ ok: true, agentId: "1843", badgeValid: true, agentWallet: SELLER, endpoint: `${g.base}/ask` });
     expect(by("trust").cardSha256).toBe(by("trust").onChainHash);
+    // The seller's zero-knowledge identity proof, checked once (the payment reuses the result) before anything is signed.
+    expect(by("seller_identity")).toMatchObject({
+      ok: true, payTo: SELLER, facts: ["adult", "id-document-valid"], issuer: 0, proofUrl: `${g.base}/.well-known/concordium-proof.json`,
+    });
+    expect(verifier.calls.length - verifierCalls).toBe(1);
     expect(by("offer")).toMatchObject({ price: "0.05 CCD", payTo: SELLER, endpoint: `${g.base}/ask` });
     expect(by("vetted")).toMatchObject({ payTo: SELLER, agentWallet: SELLER });
     expect(by("signed")).toMatchObject({ payer: BUYER });
@@ -382,7 +405,7 @@ describe("Try it, end to end: the real demo buyer pays this gateway's public POS
     const { spawn } = await import("node:child_process");
     const child = spawn(process.execPath, ["--max-old-space-size=128", runnerScript(tryEnv())], {
       cwd: BUYER_DIR,
-      env: { PATH: process.env.PATH, BUYER_ADDRESS: BUYER, BUYER_PRIVATE_KEY: KEY, CCD_SUBMIT: "wallet-proxy", WARMUP_SECONDS: "0", CONCORDIUM_MCP_URL: `${urls.registry}/mcp`, CCD_WALLET_PROXY_URL: urls.walletProxy },
+      env: { PATH: process.env.PATH, BUYER_ADDRESS: BUYER, BUYER_PRIVATE_KEY: KEY, CCD_SUBMIT: "wallet-proxy", WARMUP_SECONDS: "0", CONCORDIUM_MCP_URL: `${urls.registry}/mcp`, CCD_WALLET_PROXY_URL: urls.walletProxy, CONCORDIUM_VERIFIER_URL: urls.verifier },
     });
     child.stdin.end("What was the U.S. government's budget deficit for fiscal year 2025?");
     let out = "";

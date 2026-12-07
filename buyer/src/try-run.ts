@@ -1,7 +1,7 @@
 /**
  * The demo buyer behind the gateway's public "Try it" page (GET /try). One question, one purchase, through the
  * same steps as `npm run demo` (buyer/src/purchase.ts): registry search, card hash against the chain, badge,
- * payTo = on-chain agentWallet, then x402 against the card's public endpoint, paying from the demo buyer's account.
+ * the seller's zero-knowledge identity proof, payTo = on-chain agentWallet, then x402 against the card's public endpoint, paying from the demo buyer's account.
  *
  * Run by the gateway as `node dist/src/try-run.js` (compiled at build time; no tsx at run time):
  *   stdin   the question (UTF-8, at most 1000 characters)
@@ -11,7 +11,8 @@
  * Nothing secret is written to stdout or stderr.
  */
 import { knownSellers, type Limits, payingFetch } from "./pay.js";
-import { askOne, discover, type Emit, makeWaker, payEvents, type PurchaseEvent, reportingSigner, trustEvent, trustSeller } from "./purchase.js";
+import { askOne, checkSellerIdentity, discover, type Emit, makeWaker, payEvents, type PurchaseEvent, reportingSigner, trustEvent, trustSeller } from "./purchase.js";
+import { sellerProofChecker } from "./seller-identity.js";
 import { assertRegistryOn, TESTNET_CAIP2 } from "./registry.js";
 import { balanceReader, buyerAccount } from "./wallet.js";
 import { warmupTimeoutMs } from "./warmup.js";
@@ -52,9 +53,11 @@ async function main() {
   if (!seller.report.ok) throw new Error(`Agent ${seller.agent.token_id} failed the trust checks: refusing to pay it.`);
   const endpoint = seller.report.endpoint!;
   await wake(endpoint);
+  const sellerIdentity = sellerProofChecker();
+  await checkSellerIdentity(seller, sellerIdentity, network, emit);
 
   const signer = reportingSigner(account.signer, account.address, emit);
-  const pay = payingFetch({ address: account.address, signer }, limits, knownSellers(seller), payEvents(emit));
+  const pay = payingFetch({ address: account.address, signer }, limits, knownSellers(seller), { ...payEvents(emit), sellerIdentity });
   const start = await balance(account.address);
   write({ type: "balance", address: account.address, microccd: start === null ? null : start.toString() });
   const outcome = await askOne(question, { pay, balance, address: account.address, network, endpoint }, emit);

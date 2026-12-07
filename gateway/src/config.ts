@@ -67,6 +67,8 @@ export interface Config {
   proofFacts: Fact[];
   /** CONCORDIUM_VERIFIER_URL: Concordium's Web3 ID verifier (default: the hosted testnet one). */
   verifierUrl: string;
+  /** SELLER_PROOF_PATH: the seller's identity proof made on /prove, served at /.well-known/concordium-proof.json. */
+  sellerProofPath: string;
 }
 
 function required(env: NodeJS.ProcessEnv, name: string): string {
@@ -130,5 +132,6 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
     anchor: anchorConfig(env, sellerAddress),
     proofFacts: parseFacts(env.PROOF_FACTS),
     verifierUrl: env.CONCORDIUM_VERIFIER_URL?.trim() || DEFAULT_VERIFIER_URL,
+    sellerProofPath: resolve(env.SELLER_PROOF_PATH?.trim() || "concordium-proof.json"), // relative to gateway/
   };
 }

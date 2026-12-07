@@ -376,6 +376,9 @@ Without the database the engine and gateway can't start, so the demo stops worki
 | `preflight_insufficient_funds` | Top up the buyer, or use a fresh account with the faucet. |
 | `policy_recipient_not_allowed` from the facilitator | `SELLER_ADDRESS` differs between the gateway and the facilitator. |
 | Buyer says `payTo … is not the agentWallet` | The gateway's `SELLER_ADDRESS` is not the registered agent's wallet. Use the same seller account for both. |
+| Buyer says `seller_identity_not_verified: no seller proof at …/.well-known/concordium-proof.json (HTTP 404)` | No seller proof is deployed. Make one on `/prove` (section 3b), commit it as `gateway/concordium-proof.json`, and deploy. |
+| Buyer says `seller_identity_not_verified: does not prove id-document-valid …` | The proof is adult-only, or its ID-document date (`validTo`) has passed. Make a new proof on `/prove`, or set `PROOF_FACTS=adult` for the buyer (and on the gateway for `/try`). |
+| Buyer says `seller_identity_not_verified: the challenge is not sha256(…)` | The proof was made for another origin or payTo account. Make it again on the live gateway's `/prove`, from the seller account. |
 | Badge check `hash_matches_on_chain: false` | The card changed after pinning. Run `npm run pin` again once the deploy finishes. |
 | gRPC `UNAVAILABLE` from the scripts or buyer | Your network blocks port 20000. Try another network. |
 | Buyer stops at step 2: `Not every service answered /health within 90 s` | A free service is still waking or failed to start. Check its logs in Render and run the demo again, or raise `WARMUP_SECONDS`. If the URL it polled is wrong, set `ENGINE_URL` and `FACILITATOR_URL`. |

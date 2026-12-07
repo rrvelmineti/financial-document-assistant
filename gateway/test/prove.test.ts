@@ -8,6 +8,7 @@ import { MemoryAuditStore } from "../src/audit.js";
 import { loadConfig } from "../src/config.js";
 import { sellerChallenge } from "../src/identity.js";
 import { PROVE_JS } from "../src/prove.js";
+import { pageEvent } from "../src/try.js";
 import { ACCOUNT, buyerProof, fakeVerifier, NETWORK, ORIGIN, OTHER_ACCOUNT, sellerProof, TODAY } from "./fixtures/identity/synthetic.js";
 
 const config = loadConfig({ ENGINE_URL: "http://engine.test", FACILITATOR_URL: "http://fac.test", SELLER_ADDRESS: ACCOUNT, PUBLIC_URL: `${ORIGIN}/`, NETWORK, CONCORDIUM_VERIFIER_URL: "https://verifier.test/v0/verify" });
@@ -95,5 +96,40 @@ describe("POST /prove/check", () => {
     const body = await (await check({ role: "seller", proof: sellerProof({ origin: "https://other.test" }) })).json();
     expect(body.ok).toBe(false);
     expect(body.reason).toMatch(/challenge is not sha256/);
+  });
+});
+
+describe("GET /.well-known/concordium-proof.json", () => {
+  const serve = async (sellerProofFile: Buffer | null) => {
+    const app = createApp({ config, facilitator, audit: new MemoryAuditStore(), sellerProof: sellerProofFile });
+    const s = app.listen(0);
+    await new Promise((r) => s.once("listening", r));
+    const url = `http://127.0.0.1:${(s.address() as AddressInfo).port}/.well-known/concordium-proof.json`;
+    const res = await fetch(url);
+    s.close();
+    return res;
+  };
+
+  it("serves the seller's proof file byte for byte", async () => {
+    const bytes = Buffer.from(`${JSON.stringify(sellerProof(), null, 2)}\n`);
+    const res = await serve(bytes);
+    expect(res.status).toBe(200);
+    expect(res.headers.get("content-type")).toContain("application/json");
+    expect(Buffer.from(await res.arrayBuffer()).equals(bytes)).toBe(true);
+  });
+
+  it("is 404 until a proof is made, and listed in the service index", async () => {
+    const res = await serve(null);
+    expect(res.status).toBe(404);
+    expect((await res.json()).error).toMatch(/\/prove/);
+    expect((await (await fetch(`${base}/`)).json()).seller_identity_proof).toBe(`${ORIGIN}/.well-known/concordium-proof.json`);
+  });
+});
+
+describe("the Try it page's seller_identity step", () => {
+  it("passes the event, linking only to this gateway's own proof", () => {
+    const e = { type: "seller_identity", ok: true, proofUrl: `${ORIGIN}/.well-known/concordium-proof.json`, facts: ["adult"], checks: [] };
+    expect(pageEvent(e, ORIGIN)).toMatchObject({ type: "seller_identity", proofUrl: e.proofUrl });
+    expect(pageEvent({ ...e, proofUrl: "https://evil.test/x" }, ORIGIN)?.proofUrl).toBeNull();
   });
 });

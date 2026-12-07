@@ -83,17 +83,41 @@ function seller(mcpEndpoint: string, over: Partial<TrustReport> = {}): Registere
 
 const account = { address: BUYER, signer: {} as never };
 
+/** A seller-identity check that passes (or not), and records what it was asked. */
+function identity(ok = true) {
+  const asked: string[] = [];
+  const check = async (endpoint: string, payTo: string) => {
+    asked.push(`${endpoint} ${payTo}`);
+    return { ok, reason: ok ? "" : "no seller proof", checks: [], facts: ok ? (["adult"] as never) : [], issuer: 0, validTo: null, account: payTo, proofUrl: "", required: ["adult"] as never };
+  };
+  return { check, asked };
+}
+
 describe("buyer over MCP", () => {
   it("pays the registered agent's MCP endpoint, to its on-chain agentWallet", async () => {
     const fake = await fakeMcpSeller(SELLER);
     const { scheme, signed } = countingScheme();
-    const client = await payingMcp(account, limits, knownSellers(seller(fake.url)), fake.url, { scheme });
+    const id = identity();
+    const client = await payingMcp(account, limits, knownSellers(seller(fake.url)), fake.url, { scheme, sellerIdentity: id.check });
     const result = await client.ask("what?");
     await client.close();
+    expect(id.asked).toEqual([`${fake.url} ${SELLER}`]);
     expect(signed()).toBe(1);
     expect(fake.facilitator.settled).toBe(1);
     expect(result.paymentResponse?.transaction).toBe("tx1");
     expect(toolBody(result)).toMatchObject({ status: "answered", answer: "42." });
+  });
+
+  it("refuses an MCP seller without a valid identity proof, before signing", async () => {
+    const fake = await fakeMcpSeller(SELLER);
+    const { scheme, signed } = countingScheme();
+    const client = await payingMcp(account, limits, knownSellers(seller(fake.url)), fake.url, { scheme, sellerIdentity: identity(false).check });
+    const error = await client.ask("what?").catch((e) => e);
+    await client.close();
+    expect(error).toBeInstanceOf(PaymentRefused);
+    expect(error.reason).toBe("seller_identity_not_verified: no seller proof");
+    expect(signed()).toBe(0);
+    expect(fake.facilitator.settled).toBe(0);
   });
 
   it("refuses an MCP seller whose payTo is not the on-chain agentWallet, before signing", async () => {

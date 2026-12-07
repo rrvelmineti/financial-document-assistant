@@ -15,6 +15,7 @@ import { x402Client } from "@x402/core/client";
 import type { SchemeNetworkClient } from "@x402/core/types";
 import { wrapMCPClientWithPayment, type x402MCPClient, type x402MCPToolCallResult } from "@x402/mcp";
 import { type Limits, type Offer, PaymentRefused, type SellerLookup, vetOffer } from "./pay.js";
+import { type SellerIdentity, type SellerIdentityCheck, sellerIdentityRefusal, sellerProofChecker } from "./seller-identity.js";
 import type { RegisteredSeller } from "./registry.js";
 import { nonceViaWalletProxy, viaWalletProxy } from "./wallet.js";
 
@@ -24,6 +25,9 @@ export interface McpPayOptions {
   /** Called with every PaymentRequired offer, before it is vetted. */
   onOffer?: (offer: Offer, endpoint: string) => void;
   onSeller?: (seller: RegisteredSeller | null, endpoint: string) => void;
+  onSellerIdentity?: (identity: SellerIdentity, endpoint: string) => void;
+  /** Checks the seller's identity proof (default: sellerProofChecker() from the environment). */
+  sellerIdentity?: SellerIdentityCheck;
   /** Replaces the Concordium exact scheme (tests only). */
   scheme?: SchemeNetworkClient;
   /** Replaces the transport's fetch (tests only). */
@@ -39,7 +43,8 @@ export interface PayingMcp {
 
 /** Connects to `endpoint` (an MCP Streamable HTTP URL) as a buyer that pays only what passes the rules. */
 export async function payingMcp(account: { address: string; signer: AccountSigner }, limits: Limits, lookup: SellerLookup, endpoint: string, options: McpPayOptions = {}): Promise<PayingMcp> {
-  const { onOffer, onSeller } = options;
+  const { onOffer, onSeller, onSellerIdentity } = options;
+  const sellerIdentity = options.sellerIdentity ?? sellerProofChecker();
   let scheme = options.scheme;
   if (!scheme) {
     const concordium = new ExactConcordiumScheme({ accountAddress: AccountAddress.fromBase58(account.address), signer: account.signer });
@@ -53,7 +58,12 @@ export async function payingMcp(account: { address: string; signer: AccountSigne
       onOffer?.(offer, endpoint);
       const seller = await lookup(endpoint);
       onSeller?.(seller, endpoint);
-      const reason = vetOffer(offer, endpoint, seller, limits, "mcp");
+      let reason = vetOffer(offer, endpoint, seller, limits, "mcp");
+      if (!reason) {
+        const identity = await sellerIdentity(endpoint, offer.payTo, offer.network);
+        onSellerIdentity?.(identity, endpoint);
+        if (!identity.ok) reason = sellerIdentityRefusal(identity);
+      }
       if (!reason) return undefined;
       refusal = new PaymentRefused(reason, offer);
       return { abort: true, reason };

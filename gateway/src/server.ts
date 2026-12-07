@@ -16,6 +16,10 @@ const agentCard = await readFile(config.agentCardPath).catch(() => null);
 if (agentCard) console.log(`[gateway] agent card ${config.agentCardPath} sha256=${sha256Hex(agentCard)}`);
 else console.warn(`[gateway] no agent card at ${config.agentCardPath}; run npm run make-card`);
 
+const sellerProof = await readFile(config.sellerProofPath).catch(() => null);
+if (sellerProof) console.log(`[gateway] seller identity proof ${config.sellerProofPath} sha256=${sha256Hex(sellerProof)}`);
+else console.warn(`[gateway] no seller identity proof at ${config.sellerProofPath}; make one on /prove (buyers refuse to pay without it)`);
+
 const facilitator = new HTTPFacilitatorClient({
   url: config.facilitatorUrl,
   timeoutMs: config.facilitatorTimeoutMs, // covers a sleeping free-plan facilitator waking up
@@ -28,7 +32,7 @@ const facilitator = new HTTPFacilitatorClient({
 });
 
 const tryConfig = loadTryConfig();
-const app = createApp({ config, facilitator, audit, agentCard, tryIt: { tryConfig } });
+const app = createApp({ config, facilitator, audit, agentCard, sellerProof, tryIt: { tryConfig } });
 const server = app.listen(config.port, () => {
   console.log(`[gateway] VerifiedAnswers on :${config.port} (${config.network}), ${config.priceAmount} ${config.priceAsset} per verified answer, payTo ${config.sellerAddress}`);
 });

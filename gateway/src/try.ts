@@ -48,7 +48,10 @@ export interface TryConfig {
   passEnv: Record<string, string>;
 }
 
-const PASS_THROUGH = ["ENGINE_URL", "FACILITATOR_URL", "WARMUP_SECONDS", "CONCORDIUM_MCP_URL", "CONCORDIUM_MCP_NETWORK", "MAX_PRICE_MICROCCD", "NODE_EXTRA_CA_CERTS"];
+const PASS_THROUGH = [
+  "ENGINE_URL", "FACILITATOR_URL", "WARMUP_SECONDS", "CONCORDIUM_MCP_URL", "CONCORDIUM_MCP_NETWORK", "MAX_PRICE_MICROCCD", "NODE_EXTRA_CA_CERTS",
+  "PROOF_FACTS", "CONCORDIUM_VERIFIER_URL",
+];
 
 export function loadTryConfig(env: NodeJS.ProcessEnv = process.env): TryConfig {
   const perHour = env.TRY_RUNS_PER_HOUR?.trim() || "20";
@@ -260,7 +263,7 @@ export function redact(text: string, key: string): string {
 }
 
 const EVENT_TYPES = new Set([
-  "search", "candidate", "wake_missing", "wake_start", "wake_ready", "skip", "trust", "balance", "question",
+  "search", "candidate", "wake_missing", "wake_start", "wake_ready", "skip", "trust", "seller_identity", "balance", "question",
   "offer", "vetted", "signed", "refused", "http_error", "answer", "audit", "done", "error",
 ]);
 
@@ -279,6 +282,8 @@ export function pageEvent(e: RunEvent, publicUrl: string): RunEvent | null {
     };
   }
   if (e.type === "audit") return { type: "audit", auditUrl: e.auditUrl, ok: e.ok, problems: e.problems, check: e.check };
+  if (e.type === "seller_identity")
+    return { ...e, proofUrl: typeof e.proofUrl === "string" && e.proofUrl.startsWith(`${publicUrl}/`) ? e.proofUrl : null };
   return e;
 }
 
@@ -563,6 +568,13 @@ export const TRY_JS = `"use strict";
         add(e.badgeValid ? "ok" : "bad", [e.badgeValid ? "Verified by Concordium badge valid (" : "Badge NOT valid (", link(e.badgeUrl, "public check"), ")"]);
         add(wallet && wallet.ok ? "ok" : "bad", ["On-chain agentWallet ", el("span", "mono", e.agentWallet || "none")]);
         if (!e.ok) add("bad", "Not trusted: " + e.checks.filter(function (c) { return !c.ok; }).map(function (c) { return c.name; }).join("; "));
+        return;
+      }
+      case "seller_identity": {
+        var zk = check(e, "zero-knowledge");
+        if (!e.ok) return add("bad", ["Seller identity NOT proven: " + e.reason + " (", e.proofUrl ? link(e.proofUrl, "proof") : "no proof", "). Refusing to pay."]);
+        add("ok", ["Seller identity proven in zero knowledge (Concordium Web3 ID): " + e.facts.join(", ") + (e.validTo ? "; ID document valid until at least " + e.validTo : "") + "; nothing revealed (", link(e.proofUrl, "proof"), ")"]);
+        add("ok", [zk ? zk.detail : "Checked by Concordium's testnet verifier", "; credential belongs to payTo ", el("span", "mono", e.payTo)]);
         return;
       }
       case "balance": return add("info", "Demo buyer balance: " + ccd(e.microccd));

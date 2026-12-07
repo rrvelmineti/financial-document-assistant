@@ -16,6 +16,7 @@ import { citationLines, verificationLine } from "./format.js";
 import { payingMcp, toolBody } from "./mcp-pay.js";
 import { knownSellers, type Limits, type Offer, offerPrice } from "./pay.js";
 import { assertRegistryOn, lookupAgent, type RegisteredSeller, searchAgents, TESTNET_CAIP2, tokenAddressOf, verifyAgent } from "./registry.js";
+import { sellerProofChecker } from "./seller-identity.js";
 import { balanceReader, buyerAccount, ccd } from "./wallet.js";
 import { servicesToWake, wakeServices, warmupTimeoutMs } from "./warmup.js";
 
@@ -76,14 +77,22 @@ async function main() {
   const endpoint = seller.report.mcpEndpoint!;
   console.log(green(`   Trusted agent ${seller.agent.token_id}; its verified card advertises the MCP endpoint ${endpoint}`));
 
-  step(2, `Connect as an MCP client that pays only for verified answers (buyer ${account.address})`);
+  step(2, "Check the seller's zero-knowledge identity proof (Concordium Web3 ID, before paying anyone)");
+  const sellerIdentity = sellerProofChecker();
+  const identity = await sellerIdentity(endpoint, seller.report.agentWallet!, network);
+  for (const c of identity.checks) console.log(`   ${c.ok ? green("✓") : red("✗")} ${c.name} ${dim(c.detail)}`);
+  if (!identity.ok) throw new Error(`Refusing to pay: seller_identity_not_verified: ${identity.reason}`);
+  console.log(green(`   Seller identity proven in zero knowledge: ${identity.facts.join(", ")}; nothing revealed.`));
+
+  step(3, `Connect as an MCP client that pays only for verified answers (buyer ${account.address})`);
   const client = await payingMcp(account, limits, knownSellers(seller), endpoint, {
+    sellerIdentity,
     onOffer: (offer: Offer) => console.log(dim(`   PaymentRequired: ${offerPrice(offer)} to ${offer.payTo} on ${offer.network}; signing a sponsored transfer (not submitted by us)`)),
   });
   const { tools } = await client.client.listTools();
   console.log(`   tools: ${tools.map((t) => t.name).join(", ")}`);
 
-  step(3, "Ask over MCP");
+  step(4, "Ask over MCP");
   const start = await balance(account.address);
   console.log(`   balance: ${ccd(start)}`);
   let failures = 0;

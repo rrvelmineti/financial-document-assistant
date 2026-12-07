@@ -2,7 +2,8 @@
  * Negative tests: the buyer must refuse a seller BEFORE signing any payment when
  *   (a) the endpoint answers 402 but is not in the Concordium Agent Registry, or
  *   (b) the endpoint belongs to a registered agent but its 402 asks to pay someone other than the agent's
- *       on-chain agentWallet.
+ *       on-chain agentWallet, or
+ *   (c) the seller's zero-knowledge identity proof is missing or invalid.
  * The fake seller is a real HTTP server answering real x402 402s, and the buyer uses the real x402 client.
  * Each test counts signatures and the payment headers the fake received, and keeps the buyer's balance in a
  * ledger the fake would debit if it were ever paid.
@@ -14,8 +15,10 @@ import { afterEach, describe, expect, it } from "vitest";
 import { type FakeSeller, hijack, startFakeSeller } from "../src/fake-seller.js";
 import { countingSigner, knownSellers, type Limits, PaymentRefused, payingFetch, vetOffer } from "../src/pay.js";
 import { type AgentRecord, findSellerByEndpoint, type RegisteredSeller, TESTNET_CAIP2, type TrustReport } from "../src/registry.js";
+import { sellerProofChecker } from "../src/seller-identity.js";
+import { ACCOUNT, fakeVerifier, sellerProof, TODAY } from "./fixtures/identity/synthetic.js";
 
-const SELLER = "3whdieGHx43KKRwQYbC5pAUdmWZ61B7yreNRU9i36MtdCvajR8"; // the registered agentWallet
+const SELLER = ACCOUNT; // the registered agentWallet (the account the fixture credential opened)
 const ATTACKER = "4nkWEqH5534jL4LkSQAuL6zZdZugaU171DXqVvWB7uHbecuYS6";
 const BUYER = "4LUEAFFdb8ScPkF5A8nbnWuLrrqNDgx7YMYwH7wxWV7pDKEvD4";
 const PRICE = 50_000n;
@@ -58,17 +61,49 @@ afterEach(async () => {
   fakes = [];
 });
 
-describe("control: the guard lets a registered seller with the right payTo through", () => {
+/** The seller-proof check as the buyer runs it, with Concordium's verifier replaced by a fake. */
+function identityCheck(mode: Parameters<typeof fakeVerifier>[0] = "ok") {
+  const verifier = fakeVerifier(mode);
+  return { check: sellerProofChecker({ verifierFetch: verifier.fetchImpl, now: () => TODAY }, {}), verifier };
+}
+
+describe("control: the guard lets a registered seller with the right payTo and a valid identity proof through", () => {
   it("signs and pays once", async () => {
     const seller = await fake(SELLER);
+    seller.serveProof(sellerProof({ origin: new URL(seller.url).origin, payTo: SELLER }));
     const { scheme, signed } = countingScheme();
+    const { check, verifier } = identityCheck();
     const lookup = knownSellers({ tokenAddress: "Tok7", agent: agentAt(cardOf(seller.url)), report: trusted(seller.url) });
-    const res = await payingFetch({ address: BUYER, signer: null as never }, limits, lookup, { scheme })(seller.url, body);
+    const res = await payingFetch({ address: BUYER, signer: null as never }, limits, lookup, { scheme, sellerIdentity: check })(seller.url, body);
     expect(res.status).toBe(200);
+    expect(verifier.calls).toHaveLength(1);
     expect(signed()).toBe(1);
     expect(seller.payments()).toBe(1);
     expect(balance).toBe(1_000_000n - PRICE);
   });
+});
+
+describe("(c) a registered seller with the right payTo but no valid identity proof", () => {
+  const cases: Array<[string, (url: string) => unknown, Parameters<typeof fakeVerifier>[0], RegExp, number]> = [
+    ["no proof at /.well-known/concordium-proof.json", () => null, "ok", /seller_identity_not_verified: no seller proof at .*concordium-proof\.json \(HTTP 404\)/, 0],
+    ["a proof bound to another origin", () => sellerProof({ origin: "https://elsewhere.example", payTo: SELLER }), "ok", /seller_identity_not_verified: the challenge is not sha256/, 0],
+    ["a proof for another account", (url) => sellerProof({ origin: new URL(url).origin, payTo: ATTACKER }), "ok", /seller_identity_not_verified: the challenge is not sha256/, 0],
+    ["a proof Concordium's verifier rejects", (url) => sellerProof({ origin: new URL(url).origin, payTo: SELLER }), "inactive", /seller_identity_not_verified: the verifier refused it \(HTTP 400: One or more credentials are not active/, 1],
+  ];
+  for (const [label, proof, mode, reason, verifierCalls] of cases)
+    it(`is refused before signing: ${label}; the buyer's balance is unchanged`, async () => {
+      const seller = await fake(SELLER);
+      seller.serveProof(proof(seller.url));
+      const { scheme, signed } = countingScheme();
+      const { check, verifier } = identityCheck(mode);
+      const lookup = knownSellers({ tokenAddress: "Tok7", agent: agentAt(cardOf(seller.url)), report: trusted(seller.url) });
+      const refused = await payingFetch({ address: BUYER, signer: null as never }, limits, lookup, { scheme, sellerIdentity: check })(seller.url, body).catch((e) => e);
+      expect(refused).toBeInstanceOf(PaymentRefused);
+      expect(refused.reason).toMatch(reason);
+      expect(verifier.calls).toHaveLength(verifierCalls);
+      expect([signed(), seller.payments(), seller.offers()]).toEqual([0, 0, 1]);
+      expect(balance).toBe(1_000_000n);
+    });
 });
 
 describe("(a) an endpoint that answers 402 but is not in the Agent Registry", () => {

@@ -6,6 +6,7 @@
  *   discover      search the Concordium Agent Registry (CIS-8004, hosted MCP) for candidate sellers
  *   makeWaker     wake the seller's gateway, engine and facilitator before anything is signed
  *   trustSeller   card hash against the chain, Verified by Concordium badge, agentWallet: the first that passes
+ *   checkSellerIdentity   the seller's zero-knowledge identity proof, bound to its origin and agentWallet
  *   askOne        pay over x402 (payTo must be the on-chain agentWallet), read the verdict, the receipt and
  *                 the buyer's own audit record
  */
@@ -16,6 +17,7 @@ import { fetchOwnRecord, type OwnRecordCheck, ownRecordVerdict } from "./audit.j
 import type { CitedSource, Verification } from "./format.js";
 import { type Offer, offerPrice, PaymentRefused } from "./pay.js";
 import { type AgentRecord, type Check, lookupAgent, type RegisteredSeller, searchAgents, tokenAddressOf, verifyAgent } from "./registry.js";
+import { type SellerIdentity, type SellerIdentityCheck, sellerIdentityRefusal } from "./seller-identity.js";
 import { servicesToWake, wakeServices } from "./warmup.js";
 
 export type PurchaseEvent =
@@ -38,6 +40,19 @@ export type PurchaseEvent =
       badgeUrl: string;
       endpoint: string | null;
       agentWallet: string | null;
+    }
+  /** The seller's zero-knowledge identity proof (/.well-known/concordium-proof.json), checked before any payment. */
+  | {
+      type: "seller_identity";
+      ok: boolean;
+      proofUrl: string;
+      payTo: string;
+      required: string[];
+      facts: string[];
+      issuer: number | null;
+      validTo: string | null;
+      checks: Check[];
+      reason: string;
     }
   | { type: "offer"; endpoint: string; amount: string; asset: string; price: string; payTo: string; network: string }
   /** The offer passed every rule (payTo is the on-chain agentWallet, network, asset, budget); signing next. */
@@ -152,6 +167,24 @@ export async function trustSeller(given: boolean, candidates: Candidate[], wake:
     emit({ type: "skip", agentId: String(agent.token_id), reason: "trust" });
   }
   throw wakeError ?? new Error("No trustworthy VerifiedAnswers agent found in the registry.");
+}
+
+export function sellerIdentityEvent(identity: SellerIdentity, payTo: string): Extract<PurchaseEvent, { type: "seller_identity" }> {
+  const { ok, proofUrl, required, facts, issuer, validTo, checks, reason } = identity;
+  return { type: "seller_identity", ok, proofUrl, payTo, required, facts, issuer, validTo, checks, reason };
+}
+
+/**
+ * Check the trusted seller's zero-knowledge identity proof before asking anything (the same check, cached, runs
+ * again inside the payment, before signing). Throws when it does not pass: the buyer pays nothing.
+ */
+export async function checkSellerIdentity(seller: RegisteredSeller, check: SellerIdentityCheck, network: string, emit: Emit): Promise<SellerIdentity> {
+  const endpoint = seller.report.endpoint!;
+  const payTo = seller.report.agentWallet!;
+  const identity = await check(endpoint, payTo, network);
+  emit(sellerIdentityEvent(identity, payTo));
+  if (!identity.ok) throw new Error(`Refusing to pay agent ${seller.agent.token_id}: ${sellerIdentityRefusal(identity)}`);
+  return identity;
 }
 
 /** The pay hooks that report the offer, the passed vetting, and the signature, as events. */
