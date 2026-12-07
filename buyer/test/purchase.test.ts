@@ -78,7 +78,9 @@ describe("events for the trust checks and the signature", () => {
 describe("demo questions", () => {
   it("are the questions in docs/DEMO-QUESTIONS.md, in order (also the buttons on the gateway's /try page)", () => {
     const doc = readFileSync(resolve(__dirname, "../../docs/DEMO-QUESTIONS.md"), "utf8");
-    const rows = doc.split("\n").map((l) => /^\|\s*\d+\s*\|\s*(.+?)\s*\|\s*`[a-z_]+`\s*\|/.exec(l)?.[1]).filter(Boolean);
+    // Only the questions table (the first section); later tables are run logs with audit links.
+    const table = doc.split(/\n## /)[0];
+    const rows = table.split("\n").map((l) => /^\|\s*\d+\s*\|\s*(.+?)\s*\|\s*`[a-z_]+`\s*\|/.exec(l)?.[1]).filter(Boolean);
     expect(rows).toEqual(DEMO_QUESTIONS);
   });
 });
