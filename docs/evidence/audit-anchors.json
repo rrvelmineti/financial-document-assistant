@@ -16,5 +16,14 @@
     "sender": "2z8naD6nBRhyKWaXTvk1xS68EbjEUyhgFWbkDFbWWjCmUKQH2U",
     "anchored_at": "2026-12-07T18:32:14.957Z",
     "note": "after re-pin (card verifier quote-and-figure/3)"
+  },
+  {
+    "gateway": "https://verifiedanswers-gateway.onrender.com",
+    "seq": 86,
+    "head": "8c5cbedfd9d86a912811b114de8a8470aac062248b09c2149c129d37ffe9667e",
+    "tx": "c6c7a4716aafbc06298058e3fbb6232b417092968c4361eb2e26827b1badac21",
+    "sender": "2z8naD6nBRhyKWaXTvk1xS68EbjEUyhgFWbkDFbWWjCmUKQH2U",
+    "anchored_at": "2026-12-07T23:03:23.164Z",
+    "note": "after re-pin (card identity extension, buyer proofs required)"
   }
 ]
