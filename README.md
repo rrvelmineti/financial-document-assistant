@@ -113,8 +113,11 @@ There are two kinds:
 - **Withheld by the verifier:** the model answered, but the check failed, so the buyer was not charged. In
   [audit #14](https://verifiedanswers-gateway.onrender.com/audit/87a37d3e-5a9a-4fb3-8d41-8bebc91c3ea4) the answer to "What was the Deposit Insurance
   Fund's net income for 2024?" said "December 31", and the strict verifier withheld it because "31" is not in the
-  quote: `unverified`, `not_charged`, no transaction. Here the verifier was over-cautious about a date, not catching
-  an invented figure; that is why the demo uses other questions (see [DEMO-QUESTIONS.md](docs/DEMO-QUESTIONS.md)). Full runs with balances and audit hashes are in
+  quote: `unverified`, `not_charged`, no transaction. That was the verifier being over-cautious about a date, not
+  catching an invented figure: the page header says "For the Years Ended December 31". Verifier `quote-and-figure/3`
+  allows the day of a date that a cited page writes out, and the same question was verified and charged 3 of 3 on
+  7 December (for example [audit #62](https://verifiedanswers-gateway.onrender.com/audit/fc4eee38-58c0-40fd-86a9-b3d5656a63bf));
+  an invented day or figure is still withheld (see [DEMO-QUESTIONS.md](docs/DEMO-QUESTIONS.md)). Full runs with balances and audit hashes are in
 [`docs/evidence/`](docs/evidence/).
 
 ## Run the demo

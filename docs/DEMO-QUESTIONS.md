@@ -1,6 +1,6 @@
 # Demo questions (strict mode)
 
-Five questions that give the same result every time under the strict verifier (`quote-and-figure/2`, the default
+Five questions that give the same result every time under the strict verifier (`quote-and-figure/3`, the default
 `VERIFY_MODE=strict`). Four are verified and charged, and one is not in the documents and free. `npm run demo`
 asks them in this order.
 
@@ -16,37 +16,41 @@ A full run costs the buyer 0.20 CCD. Fees are sponsored, so that is the only cos
 
 ## How they were checked
 
-On 6 December 2026, after the strict engine was deployed (release `06515165b01cf4422b415f89d058663a682f95b0`), each
-question was asked three times in a row against the live gateway. Every run went through the real buyer
-(`npm run ask`): registry lookup, badge check, x402 payment and audit-record check. Each question gave the same
-verdict, the same billing outcome and **the same answer text** in all three runs. Every audit record re-hashed
-correctly (`hash ✓`), and its verifier version was `quote-and-figure/2`.
+On 7 December 2026, after verifier `quote-and-figure/3` was deployed (engine release
+`c09c305232a1338523cd8011c894b1ee16bdc67f`), `npm run demo` ran three times against the live gateway, through the
+real buyer: registry lookup, badge check, x402 payment and audit-record check. Twice Gemini answered HTTP 503; those
+two questions came back `error` and free, and each was asked once more with `npm run ask`. Each question then gave
+the same verdict and billing outcome in all three runs. Every audit record re-hashed correctly (`hash ✓`, `commitment
+✓`) and names verifier `quote-and-figure/3`. The answer text was identical in all three runs for questions 1, 3 and 5;
+for 2 and 4 the wording varied (shown below) but every figure and the verdict were the same.
 
 ### 1. Budget deficit FY2025: verified, 3 of 3
 
 > For fiscal year 2025, the budget deficit decreased by $41.4 billion (2.3 percent) to $1.8 trillion.
 
-Quote (p.9): "• The budget deficit decreased by $41.4 billion (2.3 percent) to $1.8 trillion and net operating cost
-decreased by $292.0 billion (12.2 percent) to $2.1 trillion."
+Quote (p.9): "• The budget deficit decreased by $41.4 billion (2.3 percent) to $1.8 trillion and net operating cost"
 
-| Run | Audit id | Settlement |
-| --- | --- | --- |
-| 1 | `0fcf9375-f1a9-474e-8837-832709932cae` | [`2c980b1d…79cce0c10`](https://ccdexplorer.io/testnet/transaction/2c980b1d5f06eeae6dc94028d24844e46c445c9e95d76e59e6cc98679cce0c10) |
-| 2 | `390858ce-bcf7-426f-86b6-e062e379047f` | [`54784e1e…0e88fd83f`](https://ccdexplorer.io/testnet/transaction/54784e1e3a87032cf4d53c47187094e5f790674a2429867c37252670e88fd83f) |
-| 3 | `f1b16a9a-b5b0-48f7-a793-9cbc43468f2b` | [`95ed0e8c…c8f7ff552`](https://ccdexplorer.io/testnet/transaction/95ed0e8ce5bb1c58cdd65a5cc5c4470c223657032e00807104feb27c8f7ff552) |
+| Run | Audit | Verdict | Settlement |
+| --- | --- | --- | --- |
+| (retried) | [#47](https://verifiedanswers-gateway.onrender.com/audit/46c7d051-949d-41d0-aac7-4563e0bd730b) | `error`: Gemini HTTP 503 | none (`not_charged`), balance unchanged |
+| 1 | [#52](https://verifiedanswers-gateway.onrender.com/audit/3e8ec68b-0888-4308-a155-84ef27b1c87f) | `answered` | [`2a053f2f…e2be8c0a`](https://ccdexplorer.io/testnet/transaction/2a053f2f607a06e888a2ac7395533e1b274128518be0128cc135801be2be8c0a) |
+| 2 | [#57](https://verifiedanswers-gateway.onrender.com/audit/8e3e521e-4ff5-4c56-a336-ba3de9335546) | `answered` | [`8a66a328…86936c8a`](https://ccdexplorer.io/testnet/transaction/8a66a328fa14f45da74f89a65103e3b10a7a303d1d7ffccb8678b93b86936c8a) |
+| 3 | [#65](https://verifiedanswers-gateway.onrender.com/audit/f4cb3ef1-16cd-4b57-9fbc-d2e72fac02c4) | `answered` | [`14d7113b…4755931c`](https://ccdexplorer.io/testnet/transaction/14d7113bdd42aabb9832d61ac109acac45495eae938aa35d39d8a30d4755931c) |
 
 ### 2. Gross costs FY2025: verified, 3 of 3
 
 > During FY 2025, the government's gross costs were $8.1 trillion.
 
+> The government's gross costs were $8.1 trillion in FY 2025.
+
 Quote (p.22): "• The government's gross costs of $8.1 trillion, less $752.2 billion in revenues earned for goods and
 services provided"
 
-| Run | Audit id | Settlement |
-| --- | --- | --- |
-| 1 | `b529c869-7f56-4f6d-9d80-6f24d2b63bdf` | [`120a7ef1…c0361b751`](https://ccdexplorer.io/testnet/transaction/120a7ef14378d76426da0e4452225747ee1fe2b48287c6f19c96429c0361b751) |
-| 2 | `d92802ad-994e-42ad-b141-363d81e40e9a` | [`26f564aa…eafcc8b2de`](https://ccdexplorer.io/testnet/transaction/26f564aaa58c6ff926935e0bf05833f1c1cb71a145f80e73e273384afcc8b2de) |
-| 3 | `33248c78-15f1-4f66-9805-6c88fef77f9e` | [`1ff7802d…450ea3f8`](https://ccdexplorer.io/testnet/transaction/1ff7802d5aa409a29771cfb452e0d15fa33dcff2ba3399e3fb9e6cb0450ea3f8) |
+| Run | Audit | Verdict | Settlement |
+| --- | --- | --- | --- |
+| 1 | [#48](https://verifiedanswers-gateway.onrender.com/audit/76c7ef8e-7248-491c-8438-8e00cde6caff) | `answered` | [`82eeb738…1607515f`](https://ccdexplorer.io/testnet/transaction/82eeb738407505c4bac2f7be2c510283d6c27e73f9952f30e705a1311607515f) |
+| 2 | [#53](https://verifiedanswers-gateway.onrender.com/audit/0631ac3e-1688-4337-870f-688710d94e45) | `answered` | [`5753af58…7e4dfd57`](https://ccdexplorer.io/testnet/transaction/5753af588c4b549915c479f6dc5808d4b933dd0178115aed55e59ff77e4dfd57) |
+| 3 | [#58](https://verifiedanswers-gateway.onrender.com/audit/6f5f0272-a75f-42e4-9fbc-8fc576637f69) | `answered` | [`8809aa14…b29b35ca`](https://ccdexplorer.io/testnet/transaction/8809aa141d7e48e214a763156fca014295342b4246581c0c01a294dfb29b35ca) |
 
 ### 3. Debt-to-GDP at the end of FY2025: verified, 3 of 3
 
@@ -54,51 +58,82 @@ services provided"
 
 Quote (p.33): "The debt was 99 percent of GDP at the end of FY 2025."
 
-| Run | Audit id | Settlement |
-| --- | --- | --- |
-| 1 | `472c742d-66a7-4dc0-9b38-91ef87a764de` | [`b4020945…ca594d08`](https://ccdexplorer.io/testnet/transaction/b40209453431fde7c2ab6eacbeeed4bbdaea717b31ca98b5abc27081ca594d08) |
-| 2 | `a6fc422d-7eb2-4827-b9c0-0d14db2a72ca` | [`b165ae47…5253a8d`](https://ccdexplorer.io/testnet/transaction/b165ae473e2d1ef276a130b1d9067cbbbc299e860c3952fcba274cfb55253a8d) |
-| 3 | `4a522e8e-74cd-4467-b766-0e3d59d364c9` | [`eaa93d5a…05ca6029`](https://ccdexplorer.io/testnet/transaction/eaa93d5a851ffad0fa9439b3b31cd8a5cc5c9e8cc28545c8e60e00f505ca6029) |
+| Run | Audit | Verdict | Settlement |
+| --- | --- | --- | --- |
+| 1 | [#49](https://verifiedanswers-gateway.onrender.com/audit/c0507507-6039-4028-bf0a-dbcaf3b7eb74) | `answered` | [`df92a2d7…cef42805`](https://ccdexplorer.io/testnet/transaction/df92a2d7c20492898bb3dfa7beb16b63d99db680d7bcbd7bb3803853cef42805) |
+| 2 | [#54](https://verifiedanswers-gateway.onrender.com/audit/56d936f4-0a1f-4a53-9595-f65f11b279b1) | `answered` | [`63e6d222…eef911c2`](https://ccdexplorer.io/testnet/transaction/63e6d22241b7580d5a3db8d4a9d2f2cbb8caebfc3882f59db010c560eef911c2) |
+| (retried) | [#59](https://verifiedanswers-gateway.onrender.com/audit/d16e8733-a57d-4cf3-8044-55a3d8d54c5c) | `error`: Gemini HTTP 503 | none (`not_charged`), balance unchanged |
+| 3 | [#66](https://verifiedanswers-gateway.onrender.com/audit/69fb1772-97d5-4e10-9e35-bc7e2b0b7dee) | `answered` | [`9ac4fc61…0c16f783`](https://ccdexplorer.io/testnet/transaction/9ac4fc610697a34256b4c040b3feaaa486177ea3ee2eb871fb552c920c16f783) |
 
 ### 4. Consolidation entities: verified, 3 of 3
+
+> The Financial Report is prepared from the financial information provided by 167 federal consolidation entities, and there are a total of 167 entities that meet the consolidation criteria.
+
+> A total of 167 federal consolidation entities provided financial information for the Financial Report.
 
 > The Financial Report is prepared from financial information provided by 167 federal consolidation entities.
 
 Quote (p.19): "The Financial Report is prepared from the financial information provided by 167 federal consolidation
-entities (see"
+entities (see". Run 1 also cited p.205: "There are a total of 167 entities that meet the consolidation criteria, and as
+such are included in the Financial Report."
 
-| Run | Audit id | Settlement |
-| --- | --- | --- |
-| 1 | `8c933d88-69a0-4776-ab84-4228f076b54f` | [`2ec1c926…cb7cad774`](https://ccdexplorer.io/testnet/transaction/2ec1c926ecb0cb6011d7f0c2fa4954dc60db5462c2a6389fd74bb62cb7cad774) |
-| 2 | `f76d0661-b1e7-4ae8-93a1-dbb12de887a5` | [`d78775a6…b3d31de9`](https://ccdexplorer.io/testnet/transaction/d78775a66674538b80dce38b141ced0ae9fb664dc03f7d8f3d1e15e2b3d31de9) |
-| 3 | `654fc9f7-b6b6-4acf-86d9-7560e8c7902b` | [`d462e812…26cf12d9e`](https://ccdexplorer.io/testnet/transaction/d462e8125c7aab12200992ce95beeb8cb3fd12e5ad5ee138a614ea926cf12d9e) |
-
-An earlier one-off probe of this question, before the three runs, was also verified but worded differently:
-"A total of 167 federal consolidation entities provided financial information for the Financial Report." The verdict
-and charge did not change.
+| Run | Audit | Verdict | Settlement |
+| --- | --- | --- | --- |
+| 1 | [#50](https://verifiedanswers-gateway.onrender.com/audit/edba0156-6029-4641-b64c-c5292949a269) | `answered` | [`26c97ba8…fc812c3f`](https://ccdexplorer.io/testnet/transaction/26c97ba852d425a178325d7b94656ca4c50386321f15ea40bf2a72ecfc812c3f) |
+| 2 | [#55](https://verifiedanswers-gateway.onrender.com/audit/0dfbf2be-d670-4313-b1b0-5c7f6fd355f0) | `answered` | [`44b3def2…f10c057c`](https://ccdexplorer.io/testnet/transaction/44b3def232370709a72bf6b58f4e8cf90aef75fd57ca21a97b4a2ae5f10c057c) |
+| 3 | [#60](https://verifiedanswers-gateway.onrender.com/audit/86e57e3b-d907-4dce-adc3-6d9ced3ba6b5) | `answered` | [`7df3ba0c…9f03e94e`](https://ccdexplorer.io/testnet/transaction/7df3ba0c5a50c52d0eafcf5759608e0a86d6c408056dd1319659d34f9f03e94e) |
 
 ### 5. Apple revenue: not found, free, 3 of 3
 
 > Not found in these documents.
 
-| Run | Audit id | Settlement |
-| --- | --- | --- |
-| 1 | `253ffd89-ac74-4640-b04c-562d3d59729e` | none (`not_charged`), balance unchanged |
-| 2 | `9d538bf2-51b6-44fd-ac36-064ee4e1a38d` | none (`not_charged`), balance unchanged |
-| 3 | `39e00a6c-316f-4644-a077-94316314616e` | none (`not_charged`), balance unchanged |
+| Run | Audit | Verdict | Settlement |
+| --- | --- | --- | --- |
+| 1 | [#51](https://verifiedanswers-gateway.onrender.com/audit/fda63d65-d9ca-417c-a11c-0c9fb56ec98b) | `not_found` | none (`not_charged`), balance unchanged |
+| 2 | [#56](https://verifiedanswers-gateway.onrender.com/audit/eebc6a2a-bde7-4965-8d52-b0dbbec5b115) | `not_found` | none (`not_charged`), balance unchanged |
+| 3 | [#61](https://verifiedanswers-gateway.onrender.com/audit/d325a444-38ec-4df3-8d89-9b2d845d88ed) | `not_found` | none (`not_charged`), balance unchanged |
 
-After all runs, `npm run audit:verify` reported: `30 records; chain intact; head matches
-7d2b4aad6a9fc73ccaaf2288179d9b3749681de9be68520149d6f957ddc43bd1`, with 23 settled and 7 not charged.
+After all runs (and the Deposit Insurance Fund runs below), `npm run audit:verify` reported: `66 records, checked
+publicly; chain intact; head matches beeeafce2d8a98159ec175508a7d5cb29c2e95d853e41ad0273cf03c6194f3d8`, with 49 settled
+and 17 not charged, and the on-chain anchor of record #45 matching the chain.
+
+The previous check, on 6 December under `quote-and-figure/2` (release `06515165`), gave the same verdicts 3 of 3; its
+audit ids are in the git history of this file.
+
+## Deposit Insurance Fund net income, 2024: verified since `quote-and-figure/3`, 3 of 3
+
+"What was the Deposit Insurance Fund's net income for 2024?" was question 1 of the first demo
+(`docs/evidence/e2e-2026-12-06.md`). Under `quote-and-figure/2` it was unstable: the model writes "December 31,
+2024", but its quote is only the table row, so the answer was withheld in 2 of 3 runs with "The answer contains
+figures not in the cited quotes: 31" (for example [audit #14](https://verifiedanswers-gateway.onrender.com/audit/87a37d3e-5a9a-4fb3-8d41-8bebc91c3ea4)).
+That was a false positive: the page header says "For the Years Ended December 31". Since `/3`, the day of a date is
+allowed when that month and day are written on a cited page; every other figure still needs a quote, and an invented
+day is still withheld (see [ARCHITECTURE.md](ARCHITECTURE.md), verifier rule 7).
+
+Asked three times on 7 December with `npm run ask`:
+
+> For the year ended December 31, 2024, the Deposit Insurance Fund reported a Net Income of $ 15,259,556 thousand.
+
+> For the year ended December 31, 2024, the Deposit Insurance Fund reported a net income of $ 15,259,556 thousand.
+
+Quote (FDIC 2024 financial section, p.3): "Net Income (Loss) 15,259,556 (9,378,885)"; runs 2 and 3 also cited
+"(Dollars in Thousands)". The "31" is in neither quote; it is in the page header. "2024" comes from the page's year
+columns and the question.
+
+| Run | Audit | Verdict | Settlement |
+| --- | --- | --- | --- |
+| 1 | [#62](https://verifiedanswers-gateway.onrender.com/audit/fc4eee38-58c0-40fd-86a9-b3d5656a63bf) | `answered` | [`210b4025…56a4960e`](https://ccdexplorer.io/testnet/transaction/210b40256fd1851eab1e3bc506df1486479588be8534f0058526248a56a4960e) |
+| 2 | [#63](https://verifiedanswers-gateway.onrender.com/audit/3a027aef-d761-4d6a-9d69-35fb721d8b90) | `answered` | [`52879b37…e726bd69`](https://ccdexplorer.io/testnet/transaction/52879b37f33a7c47bbf1533e5ce4e5fc2741f020ea07ce6b420d8c18e726bd69) |
+| 3 | [#64](https://verifiedanswers-gateway.onrender.com/audit/5ea44016-ae8d-4b5a-a65f-30a9df761b45) | `answered` | [`773b986c…3b3777a0`](https://ccdexplorer.io/testnet/transaction/773b986c66bd723f7452c87da217f4d99dc8043b49e1ca3b52849f6e3b3777a0) |
+
+It stays out of the five demo questions so the demo list (and `buyer/src/questions.ts`) does not change before
+recording. It is a good extra question to show the date rule.
 
 ## Not picked
 
-- **"What was the Deposit Insurance Fund's net income for 2024?"** This was question 1 of the first demo
-  (`docs/evidence/e2e-2026-12-06.md`). Under strict mode it is unstable. The model sometimes writes "December 31, 2024",
-  but its quote is only the table row "Net Income (Loss) 15,259,556 (9,378,885)". The answer is then withheld with
-  "The answer contains figures not in the cited quotes: 31." That happened in 2 of 3 runs, and those runs were free.
-  It is a fair example of strict mode working, but a demo needs a predictable result.
 - The SEC questions (total assets at September 30, 2025; VERA/VSIP participants and cost) were verified once each
-  but were not run three times. Their answers repeat the date ("September 30"), which carries the same risk.
+  under `/2` but were not run three times. Their answers repeat the date ("September 30"); under `/3` that date is
+  allowed when the cited page writes it, but they have not been re-run.
 
 ## If a result changes
 
