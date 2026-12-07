@@ -109,6 +109,10 @@ export function verdictLabel(r: { status: string; billable: boolean }): string {
       return "No model configured";
     case "engine_error":
       return "Engine unavailable";
+    case "buyer_proof_required":
+      return "Refused: no buyer identity proof";
+    case "buyer_proof_invalid":
+      return "Refused: buyer identity proof invalid";
     default:
       return r.status;
   }
@@ -184,7 +188,7 @@ export function renderDashboard(d: DashboardData): string {
 <td data-label="Seq"><a class="mono" href="${esc(`${d.publicUrl}/audit/${row.id}`)}">#${row.seq}</a></td>
 <td data-label="Time" class="t">${esc(utc(pub.finished_at))}</td>
 <td data-label="Question" class="q">${question}</td>
-<td data-label="Verdict">${esc(verdictLabel({ status: pub.verdict, billable: pub.billable }))}${record?.request.transport === "mcp" ? `<br><span class="muted">via MCP</span>` : ""}${pub.fault_injection ? `<br><span class="pill warn" title="A figure was altered on purpose before verification, to show the verifier withholding it. Never charged.">fault-injection demo</span>` : ""}</td>
+<td data-label="Verdict">${esc(verdictLabel({ status: pub.verdict, billable: pub.billable }))}${record?.request.transport === "mcp" ? `<br><span class="muted">via MCP</span>` : ""}${pub.fault_injection ? `<br><span class="pill warn" title="A figure was altered on purpose before verification, to show the verifier withholding it. Never charged.">fault-injection demo</span>` : ""}${pub.buyer_proof === "verified" ? `<br><span class="pill" title="The payer's zero-knowledge identity proof was checked with Concordium's testnet verifier before the payment was verified. Nothing about the payer is stored.">buyer proof ✓</span>` : ""}</td>
 <td data-label="Charge"><span class="pill ${charge.charged ? "paid" : "free"}">${esc(charge.text)}</span></td>
 <td data-label="CCDExplorer">${txCell}</td>
 <td data-label="Record hash">${hash(row.record_hash)}</td>

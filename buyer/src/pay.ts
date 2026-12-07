@@ -7,6 +7,8 @@
  *   - only the expected network and asset, and only up to a budget;
  *   - the seller's zero-knowledge identity proof (/.well-known/concordium-proof.json) must be bound to this origin
  *     and payTo, checked by Concordium's testnet verifier, and prove the required facts (seller-identity.ts).
+ * When the seller requires a buyer identity proof (x402 extension concordium-buyer-proof), the buyer attaches its
+ * own proof file from /prove (buyer-proof.ts); the seller checks it before verifying or settling the payment.
  * A refusal aborts payment creation inside the x402 client, so no transaction is signed and nothing can be
  * submitted: the buyer's balance cannot change.
  */
@@ -16,6 +18,7 @@ import { ExactConcordiumScheme } from "@x402/concordium/exact/client";
 import type { SchemeNetworkClient } from "@x402/core/types";
 import { wrapFetchWithPayment, x402Client } from "@x402/fetch";
 import { type RegisteredSeller, sameEndpoint } from "./registry.js";
+import { type BuyerProof, buyerProofExtension, type BuyerProofUse, buyerProofUse, loadBuyerProof } from "./buyer-proof.js";
 import { type SellerIdentity, type SellerIdentityCheck, sellerIdentityRefusal, sellerProofChecker } from "./seller-identity.js";
 import { nonceViaWalletProxy, viaWalletProxy } from "./wallet.js";
 
@@ -118,6 +121,10 @@ export interface PayOptions {
   onVetted?: (offer: Offer, endpoint: string, seller: RegisteredSeller) => void;
   /** Checks the seller's identity proof (default: sellerProofChecker() from the environment; cached per seller). */
   sellerIdentity?: SellerIdentityCheck;
+  /** The buyer's own identity proof, attached when the seller requires one (default: loadBuyerProof(address)). */
+  buyerProof?: BuyerProof;
+  /** Called when the seller's offer requires a buyer identity proof, with whether ours is attached. */
+  onBuyerProof?: (use: BuyerProofUse, endpoint: string) => void;
   /** The fetch that carries the paid request (tests and the demo's hijack case route it elsewhere). */
   fetchImpl?: typeof fetch;
   /** Replaces the Concordium exact scheme (tests only). */
@@ -129,8 +136,9 @@ export interface PayOptions {
  * before the buyer's signer is asked for anything.
  */
 export function payingFetch(account: { address: string; signer: AccountSigner }, limits: Limits, lookup: SellerLookup, options: PayOptions = {}) {
-  const { onOffer, onSeller, onSellerIdentity, onVetted, fetchImpl = fetch } = options;
+  const { onOffer, onSeller, onSellerIdentity, onVetted, onBuyerProof, fetchImpl = fetch } = options;
   const sellerIdentity = options.sellerIdentity ?? sellerProofChecker();
+  const buyerProof = options.buyerProof ?? loadBuyerProof(account.address);
   let scheme = options.scheme;
   if (!scheme) {
     const concordium = new ExactConcordiumScheme({ accountAddress: AccountAddress.fromBase58(account.address), signer: account.signer });
@@ -142,7 +150,8 @@ export function payingFetch(account: { address: string; signer: AccountSigner },
     const client = new x402Client()
       .register("ccd:*", scheme)
       .setSpendControls({ allowedAssets: [{ network: limits.network as `${string}:${string}`, asset: limits.asset, maxAmountPerPayment: limits.maxAmount.toString() }] })
-      .onBeforePaymentCreation(async ({ selectedRequirements: offer }) => {
+      .registerExtension(buyerProofExtension(buyerProof))
+      .onBeforePaymentCreation(async ({ paymentRequired, selectedRequirements: offer }) => {
         onOffer?.(offer, endpoint);
         const seller = await lookup(endpoint);
         onSeller?.(seller, endpoint);
@@ -154,6 +163,8 @@ export function payingFetch(account: { address: string; signer: AccountSigner },
         }
         if (!reason) {
           onVetted?.(offer, endpoint, seller!);
+          const use = buyerProofUse(paymentRequired, buyerProof);
+          if (use) onBuyerProof?.(use, endpoint);
           return undefined;
         }
         refusal = new PaymentRefused(reason, offer);

@@ -20,6 +20,7 @@
 import { randomUUID } from "node:crypto";
 import express, { type Request, type Response } from "express";
 import { paymentMiddleware, x402ResourceServer } from "@x402/express";
+import { buyerProofExtensions, buyerProofGate } from "./buyer-proof.js";
 import type { FacilitatorClient } from "@x402/core/server";
 import type { SettleResponse } from "@x402/core/types";
 import { ExactConcordiumScheme } from "@x402/concordium/exact/server";
@@ -89,8 +90,11 @@ export function createApp({ config, facilitator, audit, engineFetch = fetch, age
   const auditIdOf = (ctx: { transportContext?: unknown }) =>
     (ctx.transportContext as { responseHeaders?: Record<string, string> } | undefined)?.responseHeaders?.[AUDIT_ID_HEADER];
 
+  // REQUIRE_BUYER_PROOF: the buyer's zero-knowledge identity proof is checked before the facilitator verifies anything.
+  const gate = buyerProofGate({ config, audit, verifierFetch: prove?.verifierFetch, now: prove?.now });
   const server = new x402ResourceServer(facilitator)
     .register(config.network as `${string}:${string}`, new ExactConcordiumScheme())
+    .onBeforeVerify(gate.hook("http"))
     // Charge only for verified answers: for anything else, settlement is skipped, the buyer's signed
     // transaction is never submitted, and the response is still delivered.
     .onBeforeSettle(async (ctx) => {
@@ -115,6 +119,7 @@ export function createApp({ config, facilitator, audit, engineFetch = fetch, age
       accepts: [{ scheme: "exact", network: config.network as `${string}:${string}`, payTo: config.sellerAddress, price, maxTimeoutSeconds: config.maxTimeoutSeconds }],
       description: "Answer a question about public US financial reports (FDIC, SEC, Treasury). Charged only when every quote and figure is verified against the source; withheld and not-found answers are free.",
       mimeType: "application/json",
+      ...(buyerProofExtensions(config) ? { extensions: buyerProofExtensions(config) } : {}),
     },
   };
 
@@ -231,7 +236,7 @@ export function createApp({ config, facilitator, audit, engineFetch = fetch, age
   app.use(tryRouter({ ...tryIt, config, audit }));
 
   // The MCP route takes its payment inside the tool call (x402 MCP transport), so it sits before the HTTP 402 middleware.
-  app.use(mcpRouter({ config, facilitator, audit, engineFetch }));
+  app.use(mcpRouter({ config, facilitator, audit, engineFetch, gate }));
   app.use(paymentMiddleware(routes, server));
 
   app.post("/ask", async (req, res) => {
@@ -244,7 +249,11 @@ export function createApp({ config, facilitator, audit, engineFetch = fetch, age
     }
     const id = randomUUID();
     const { payload } = payerFromHeader(req.header("payment-signature") ?? req.header("x-payment"));
-    const base = { ...auditBase(config, { id, question, documentIds, transport: "http" }), ...(faultInjection ? { fault_injection: faultFields(null) } : {}) };
+    const base = {
+      ...auditBase(config, { id, question, documentIds, transport: "http" }),
+      ...(faultInjection ? { fault_injection: faultFields(null) } : {}),
+      ...(gate.take(payload) ? { buyer_proof: "verified" as const } : {}),
+    };
     const payment = paymentFields(config, payload);
     const receipt = newReceipt();
 

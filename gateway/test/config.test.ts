@@ -14,6 +14,13 @@ describe("config", () => {
     expect(c.engineUrl).toBe("http://engine.test");
   });
 
+  it("requires buyer identity proofs only with REQUIRE_BUYER_PROOF=1 (default off)", () => {
+    expect(loadConfig(base).requireBuyerProof).toBe(false);
+    expect(loadConfig({ ...base, REQUIRE_BUYER_PROOF: "1" }).requireBuyerProof).toBe(true);
+    expect(loadConfig({ ...base, REQUIRE_BUYER_PROOF: "true" }).requireBuyerProof).toBe(false);
+    expect(loadConfig({ ...base, REQUIRE_BUYER_PROOF: "0" }).requireBuyerProof).toBe(false);
+  });
+
   it("takes the timeouts from the environment", () => {
     const c = loadConfig({ ...base, ENGINE_TIMEOUT_MS: "120000", FACILITATOR_TIMEOUT_MS: "100000" });
     expect(c).toMatchObject({ engineTimeoutMs: 120_000, facilitatorTimeoutMs: 100_000 });

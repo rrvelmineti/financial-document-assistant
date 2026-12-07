@@ -12,7 +12,10 @@
  */
 import type { AccountSigner } from "@concordium/web-sdk";
 import { getExplorerTxUrl } from "@x402/concordium";
+import { decodePaymentRequiredHeader } from "@x402/core/http";
+import type { PaymentRequired } from "@x402/core/types";
 import { decodePaymentResponseHeader } from "@x402/fetch";
+import type { BuyerProofUse } from "./buyer-proof.js";
 import { fetchOwnRecord, type OwnRecordCheck, ownRecordVerdict } from "./audit.js";
 import type { CitedSource, Verification } from "./format.js";
 import { type Offer, offerPrice, PaymentRefused } from "./pay.js";
@@ -59,6 +62,8 @@ export type PurchaseEvent =
   | { type: "vetted"; endpoint: string; payTo: string; agentWallet: string }
   /** The buyer's key signed the sponsored transfer. It is not submitted by the buyer. */
   | { type: "signed"; payer: string }
+  /** The seller requires a buyer identity proof (concordium-buyer-proof): ours is attached, or why not. */
+  | { type: "buyer_proof"; required: boolean; facts: string[]; attached: boolean; account: string | null; reason: string | null }
   | { type: "question"; question: string }
   | { type: "refused"; reason: string }
   | { type: "http_error"; status: number; error: string }
@@ -194,6 +199,7 @@ export function payEvents(emit: Emit) {
       emit({ type: "offer", endpoint, amount: offer.amount, asset: offer.asset, price: offerPrice(offer), payTo: offer.payTo, network: offer.network }),
     onVetted: (offer: Offer, endpoint: string, seller: RegisteredSeller) =>
       emit({ type: "vetted", endpoint, payTo: offer.payTo, agentWallet: seller.report.agentWallet ?? "" }),
+    onBuyerProof: (use: BuyerProofUse) => emit({ type: "buyer_proof", ...use }),
   };
 }
 
@@ -225,6 +231,17 @@ export interface AskOutcome {
   auditId: string | null;
 }
 
+/** The PaymentRequired in a 402's PAYMENT-REQUIRED header, or null. */
+export function paymentRequiredOf(res: Response): PaymentRequired | null {
+  const header = res.headers.get("payment-required");
+  if (!header) return null;
+  try {
+    return decodePaymentRequiredHeader(header);
+  } catch {
+    return null;
+  }
+}
+
 /** Ask one question, paying over x402 only if the seller settles (verified answers only). */
 export async function askOne(question: string, deps: AskDeps, emit: Emit): Promise<AskOutcome> {
   const none: AskOutcome = { paid: 0n, status: null, transaction: null, auditId: null };
@@ -240,7 +257,9 @@ export async function askOne(question: string, deps: AskDeps, emit: Emit): Promi
   }
   const body = (await res.json().catch(() => ({}))) as any;
   if (!res.ok) {
-    emit({ type: "http_error", status: res.status, error: body.error ?? JSON.stringify(body) });
+    // A paid request refused with 402 (e.g. buyer_proof_required) says why in the PAYMENT-REQUIRED header.
+    const required = res.status === 402 ? paymentRequiredOf(res) : null;
+    emit({ type: "http_error", status: res.status, error: required?.error || body.error || JSON.stringify(body) });
     return none;
   }
   const header = res.headers.get("payment-response");

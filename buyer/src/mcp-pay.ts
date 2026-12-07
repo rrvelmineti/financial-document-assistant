@@ -15,6 +15,7 @@ import { x402Client } from "@x402/core/client";
 import type { SchemeNetworkClient } from "@x402/core/types";
 import { wrapMCPClientWithPayment, type x402MCPClient, type x402MCPToolCallResult } from "@x402/mcp";
 import { type Limits, type Offer, PaymentRefused, type SellerLookup, vetOffer } from "./pay.js";
+import { type BuyerProof, buyerProofExtension, type BuyerProofUse, buyerProofUse, loadBuyerProof } from "./buyer-proof.js";
 import { type SellerIdentity, type SellerIdentityCheck, sellerIdentityRefusal, sellerProofChecker } from "./seller-identity.js";
 import type { RegisteredSeller } from "./registry.js";
 import { nonceViaWalletProxy, viaWalletProxy } from "./wallet.js";
@@ -28,6 +29,9 @@ export interface McpPayOptions {
   onSellerIdentity?: (identity: SellerIdentity, endpoint: string) => void;
   /** Checks the seller's identity proof (default: sellerProofChecker() from the environment). */
   sellerIdentity?: SellerIdentityCheck;
+  /** The buyer's own identity proof, attached when the seller requires one (default: loadBuyerProof(address)). */
+  buyerProof?: BuyerProof;
+  onBuyerProof?: (use: BuyerProofUse, endpoint: string) => void;
   /** Replaces the Concordium exact scheme (tests only). */
   scheme?: SchemeNetworkClient;
   /** Replaces the transport's fetch (tests only). */
@@ -43,8 +47,9 @@ export interface PayingMcp {
 
 /** Connects to `endpoint` (an MCP Streamable HTTP URL) as a buyer that pays only what passes the rules. */
 export async function payingMcp(account: { address: string; signer: AccountSigner }, limits: Limits, lookup: SellerLookup, endpoint: string, options: McpPayOptions = {}): Promise<PayingMcp> {
-  const { onOffer, onSeller, onSellerIdentity } = options;
+  const { onOffer, onSeller, onSellerIdentity, onBuyerProof } = options;
   const sellerIdentity = options.sellerIdentity ?? sellerProofChecker();
+  const buyerProof = options.buyerProof ?? loadBuyerProof(account.address);
   let scheme = options.scheme;
   if (!scheme) {
     const concordium = new ExactConcordiumScheme({ accountAddress: AccountAddress.fromBase58(account.address), signer: account.signer });
@@ -54,7 +59,8 @@ export async function payingMcp(account: { address: string; signer: AccountSigne
   const payments = new x402Client()
     .register("ccd:*", scheme)
     .setSpendControls({ allowedAssets: [{ network: limits.network as `${string}:${string}`, asset: limits.asset, maxAmountPerPayment: limits.maxAmount.toString() }] })
-    .onBeforePaymentCreation(async ({ selectedRequirements: offer }) => {
+    .registerExtension(buyerProofExtension(buyerProof))
+    .onBeforePaymentCreation(async ({ paymentRequired, selectedRequirements: offer }) => {
       onOffer?.(offer, endpoint);
       const seller = await lookup(endpoint);
       onSeller?.(seller, endpoint);
@@ -64,7 +70,11 @@ export async function payingMcp(account: { address: string; signer: AccountSigne
         onSellerIdentity?.(identity, endpoint);
         if (!identity.ok) reason = sellerIdentityRefusal(identity);
       }
-      if (!reason) return undefined;
+      if (!reason) {
+        const use = buyerProofUse(paymentRequired, buyerProof);
+        if (use) onBuyerProof?.(use, endpoint);
+        return undefined;
+      }
       refusal = new PaymentRefused(reason, offer);
       return { abort: true, reason };
     });

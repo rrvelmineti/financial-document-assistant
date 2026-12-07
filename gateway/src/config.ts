@@ -65,6 +65,11 @@ export interface Config {
   anchor: { intervalMinutes: number; address: string; privateKey: string } | null;
   /** PROOF_FACTS: the identity facts proofs must show (default adult; adult,id-document-valid to also require a valid ID document); /prove asks for these. */
   proofFacts: Fact[];
+  /**
+   * REQUIRE_BUYER_PROOF=1: every paid request must carry the buyer's zero-knowledge identity proof (x402 extension
+   * concordium-buyer-proof), checked before the facilitator verifies or settles anything. Off by default.
+   */
+  requireBuyerProof: boolean;
   /** CONCORDIUM_VERIFIER_URL: Concordium's Web3 ID verifier (default: the hosted testnet one). */
   verifierUrl: string;
   /** SELLER_PROOF_PATH: the seller's identity proof made on /prove, served at /.well-known/concordium-proof.json. */
@@ -131,6 +136,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
     demoFaultInjection: env.DEMO_FAULT_INJECTION?.trim() === "1",
     anchor: anchorConfig(env, sellerAddress),
     proofFacts: parseFacts(env.PROOF_FACTS),
+    requireBuyerProof: env.REQUIRE_BUYER_PROOF?.trim() === "1",
     verifierUrl: env.CONCORDIUM_VERIFIER_URL?.trim() || DEFAULT_VERIFIER_URL,
     sellerProofPath: resolve(env.SELLER_PROOF_PATH?.trim() || "concordium-proof.json"), // relative to gateway/
   };

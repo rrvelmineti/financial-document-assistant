@@ -174,6 +174,22 @@ make new proofs. If step 5 then fails with *The wallet could not make the proof*
 Click **Make an adult-only proof instead** and keep `PROOF_FACTS=adult`. With the ID-document fact, the proof's
 `validTo` is the date that fact runs out; make new proofs before then.
 
+**Requiring the buyer's proof.** With `REQUIRE_BUYER_PROOF=1` on the gateway (default `0`, in `render.yaml`):
+- every 402, and the MCP tool's PaymentRequired, declares `extensions["concordium-buyer-proof"]` with the facts
+  (`PROOF_FACTS`), the binding (the paying account), the identity providers and the verifier;
+- the buyer attaches its proof file there: `BUYER_PROOF_FILE`, default `buyer/proofs/demo-buyer.json`. A proof bound
+  to another account is never attached. `/try` passes `BUYER_PROOF_FILE` to its buyer, and uses the default file
+  otherwise;
+- before the facilitator verifies or settles anything, the gateway checks the proof: bound to the paying account
+  (`signedTransaction.header.sender`), from a testnet identity provider, showing the facts, accepted by Concordium's
+  verifier, and its credential belonging to the paying account. It refuses with `buyer_proof_required` (no proof) or
+  `buyer_proof_invalid` (any check fails). A refused buyer's signed payment is never submitted.
+- The audit record says only `buyer_proof: "verified"`, `"missing"` or `"invalid"`; refusals are recorded with
+  `settlement_status: "not_attempted"`. `npm run audit:verify` counts them and fails if a refusal was ever charged.
+
+Turn it on only after `buyer/proofs/demo-buyer.json` is committed and deployed: otherwise `/try` and `npm run demo` are
+refused.
+
 ## 4. Buy (you run the demo)
 
 ```bash
@@ -234,12 +250,15 @@ asks one question. The same `CCD_SUBMIT=wallet-proxy` and `WARMUP_SECONDS` setti
 npm run demo -- --negative
 ```
 
-runs the demo and then a step 6 with two fake sellers. Each answers with a valid-looking x402 402, and the buyer must refuse it after reading the offer and before its key signs anything:
+runs the demo and then a step 7 with three fake sellers (and, with `REQUIRE_BUYER_PROOF=1`, one check in the other direction). Each answers with a valid-looking x402 402, and the buyer must refuse it after reading the offer and before its key signs anything:
 
 - **a)** a local endpoint that is not in the Agent Registry. The buyer searches the registry for the endpoint's host and finds no agent whose card is at that origin and advertises that endpoint.
 - **b)** the registered agent's own endpoint, answered by an impostor asking to be paid to another account. This is simulated: the buyer's request for the registered `/ask` URL is routed to a local fake, as a hijacked DNS entry or a compromised proxy would do. The registry lookup and trust checks are real. The buyer refuses because `payTo` is not the on-chain `agentWallet`.
 
-The step prints the signatures made with the buyer's key (0), the signed payments the fakes received (0), and the buyer's balance before and after (unchanged), and exits non-zero if any of these fail. `npm run negative` runs only this step. With `CCD_SUBMIT=wallet-proxy`, balances are read over HTTPS.
+- **c)** the registered agent's own endpoint and payTo, answered by an impostor without a zero-knowledge identity proof. The buyer refuses with `seller_identity_not_verified`.
+- **d)** only when the gateway sets `REQUIRE_BUYER_PROOF=1`: the buyer pays the real gateway without its own proof. The gateway refuses with `buyer_proof_required` before the facilitator verifies or settles, so the signed payment is never submitted.
+
+The step prints the signatures made with the buyer's key for a) to c) (0), the signed payments the fakes received (0), and the buyer's balance before and after (unchanged), and exits non-zero if any of these fail. `npm run negative` runs only this step. With `CCD_SUBMIT=wallet-proxy`, balances are read over HTTPS.
 
 ### Fault-injection demo (labelled test)
 
@@ -385,6 +404,8 @@ Without the database the engine and gateway can't start, so the demo stops worki
 | Buyer says `seller_identity_not_verified: no seller proof at …/.well-known/concordium-proof.json (HTTP 404)` | No seller proof is deployed. Make one on `/prove` (section 3b), commit it as `gateway/concordium-proof.json`, and deploy. |
 | Buyer says `seller_identity_not_verified: does not prove id-document-valid …` | `PROOF_FACTS` asks for `id-document-valid`, but the proof is adult-only (the committed one is) or its `validTo` has passed. Set `PROOF_FACTS=adult` (the default) for the buyer and on the gateway for `/try`, or make a new two-fact proof on `/prove`. |
 | Buyer says `seller_identity_not_verified: the challenge is not sha256(…)` | The proof was made for another origin or payTo account. Make it again on the live gateway's `/prove`, from the seller account. |
+| Buyer gets `HTTP 402: buyer_proof_required` | The gateway sets `REQUIRE_BUYER_PROOF=1` and the buyer attached no proof. Make one on `/prove` (role **Buyer**, from the paying account) and point `BUYER_PROOF_FILE` at it, or commit it as `buyer/proofs/demo-buyer.json` for the demo buyer. Nothing was charged. |
+| Buyer gets `HTTP 402: buyer_proof_invalid` | The proof is for another account, shows other facts than `PROOF_FACTS`, or Concordium's verifier refused it or could not be reached. The gateway's audit record says `buyer_proof: invalid`; make the proof again on `/prove`. Nothing was charged. |
 | Badge check `hash_matches_on_chain: false` | The card changed after pinning. Run `npm run pin` again once the deploy finishes. |
 | gRPC `UNAVAILABLE` from the scripts or buyer | Your network blocks port 20000. Try another network. |
 | Buyer stops at step 2: `Not every service answered /health within 90 s` | A free service is still waking or failed to start. Check its logs in Render and run the demo again, or raise `WARMUP_SECONDS`. If the URL it polled is wrong, set `ENGINE_URL` and `FACILITATOR_URL`. |

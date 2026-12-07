@@ -172,4 +172,10 @@ describe("the Try it page's seller_identity step", () => {
     expect(pageEvent(e, ORIGIN)).toMatchObject({ type: "seller_identity", proofUrl: e.proofUrl });
     expect(pageEvent({ ...e, proofUrl: "https://evil.test/x" }, ORIGIN)?.proofUrl).toBeNull();
   });
+
+  it("passes the buyer_proof step without server paths", () => {
+    const e = { type: "buyer_proof", required: true, facts: ["adult"], attached: false, account: null, reason: "could not read the buyer proof /srv/app/buyer/proofs/demo-buyer.json" };
+    expect(JSON.stringify(pageEvent(e, ORIGIN))).not.toContain("/srv/");
+    expect(pageEvent({ ...e, attached: true, account: ACCOUNT, reason: null }, ORIGIN)).toMatchObject({ attached: true, account: ACCOUNT });
+  });
 });

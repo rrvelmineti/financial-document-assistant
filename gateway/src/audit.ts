@@ -76,6 +76,11 @@ export interface AuditRecord {
   };
   /** Only on records of the fault-injection demo: what the engine altered (never charged). */
   fault_injection?: { requested: true; applied: boolean; original: string | null; injected: string | null; reason: string | null };
+  /**
+   * Only when the gateway requires buyer identity proofs (REQUIRE_BUYER_PROOF): whether the payer's zero-knowledge
+   * proof was verified, missing or invalid. No attribute, credential or issuer is stored, only this outcome.
+   */
+  buyer_proof?: BuyerProofOutcome;
   payment: {
     scheme: string;
     network: string;
@@ -101,7 +106,11 @@ export interface PublicRecord {
   private_commitment: string;
   /** Only on records of the fault-injection demo, so anyone can see why that answer was withheld. */
   fault_injection?: true;
+  /** Only when buyer identity proofs are required: the outcome of the buyer's proof check. */
+  buyer_proof?: BuyerProofOutcome;
 }
+
+export type BuyerProofOutcome = "verified" | "missing" | "invalid";
 
 export interface StoredAudit {
   seq: number;
@@ -166,6 +175,7 @@ export function sealRecord(record: AuditRecord, salt = randomBytes(32).toString(
     transaction: full.payment.transaction,
     private_commitment: sha256Hex(private_json),
     ...(full.fault_injection ? { fault_injection: true as const } : {}),
+    ...(full.buyer_proof ? { buyer_proof: full.buyer_proof } : {}),
   };
   return { record_json: canonicalJson(pub), private_json };
 }

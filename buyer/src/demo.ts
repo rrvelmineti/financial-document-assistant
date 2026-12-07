@@ -23,12 +23,13 @@
  * CCD_SUBMIT=wallet-proxy to read the nonce and balances over HTTPS instead of gRPC on port 20000.
  */
 import { decodePaymentResponseHeader } from "@x402/fetch";
+import { buyerProofDeclared } from "./buyer-proof.js";
 import { fetchOwnRecord } from "./audit.js";
 import { faultOutcome, parseDemoArgs } from "./fault.js";
 import { startFakeSeller, hijack } from "./fake-seller.js";
 import { citationLines, verificationLine } from "./format.js";
 import { countingSigner, knownSellers, type Limits, type Offer, offerPrice, PaymentRefused, payingFetch } from "./pay.js";
-import { askOne, checkSellerIdentity, discover, type Emit, makeWaker, payEvents, trustEvent, trustSeller } from "./purchase.js";
+import { askOne, checkSellerIdentity, discover, type Emit, makeWaker, payEvents, paymentRequiredOf, trustEvent, trustSeller } from "./purchase.js";
 import { DEMO_QUESTIONS } from "./questions.js";
 import { assertRegistryOn, findSellerByEndpoint, type RegisteredSeller, TESTNET_CAIP2 } from "./registry.js";
 import { sellerProofChecker, sellerProofUrl } from "./seller-identity.js";
@@ -75,6 +76,10 @@ const narrate: Emit = (e) => {
         : red(`   seller_identity_not_verified: ${e.reason}. Refusing to pay this seller.`));
     case "offer":
       return console.log(dim(`   x402 offer: ${e.price} to ${e.payTo} on ${e.network}; signing a sponsored transfer (not submitted by us)`));
+    case "buyer_proof":
+      return console.log(e.attached
+        ? `   ${green("✓")} the seller requires a buyer identity proof (${e.facts.join(", ")}); attaching ours ${dim(`(bound to ${e.account}; nothing revealed)`)}`
+        : red(`   the seller requires a buyer identity proof (${e.facts.join(", ")}), and we have none to attach: ${e.reason}`));
     case "vetted":
     case "signed":
       return;
@@ -224,6 +229,9 @@ async function faultDemo(account: ReturnType<typeof buyerAccount>, balance: Retu
  *      compromised proxy would do). The registry lookup and trust checks are real and live;
  *   c) the registered agent's own endpoint and payTo, but without a zero-knowledge identity proof (its
  *      /.well-known/concordium-proof.json routed to the same impostor, which has none).
+ * And, only when the real gateway requires buyer identity proofs (REQUIRE_BUYER_PROOF=1), the other direction:
+ *   d) the buyer pays the real gateway without its own proof: the gateway refuses with buyer_proof_required before
+ *      the facilitator verifies or settles anything, so the balance stays the same.
  */
 async function negativeTest(account: ReturnType<typeof buyerAccount>, balance: ReturnType<typeof balanceReader>, limits: Limits, seller: RegisteredSeller, n: number) {
   step(n, "Negative test: three sellers the buyer must refuse before signing anything");
@@ -246,6 +254,7 @@ async function negativeTest(account: ReturnType<typeof buyerAccount>, balance: R
   const fakeC = await startFakeSeller({ payTo: seller.report.agentWallet!, network });
   const registered = seller.report.endpoint!;
   const outcomes: boolean[] = [];
+  let buyerSide: boolean | null = null;
   const expectRefusal = async (attempt: Promise<Response>) => {
     try {
       const res = await attempt;
@@ -269,6 +278,21 @@ async function negativeTest(account: ReturnType<typeof buyerAccount>, balance: R
     console.log(dim(`   simulated: ${registered} and ${sellerProofUrl(registered)} are routed to an impostor at ${fakeC.url} that has no proof`));
     const noProof = sellerProofChecker({ fetchImpl: hijack(sellerProofUrl(registered), sellerProofUrl(fakeC.url)) });
     await expectRefusal(payingFetch(buyer, limits, lookup, { onOffer, onSeller, fetchImpl: hijack(registered, fakeC.url), sellerIdentity: noProof })(registered, request));
+
+    console.log(`\n   ${bold("d)")} The real gateway, paid by a buyer without its own zero-knowledge identity proof`);
+    const declared = buyerProofDeclared(paymentRequiredOf(await fetch(registered, request)));
+    if (!declared) console.log(dim("   skipped: this gateway does not require buyer identity proofs (REQUIRE_BUYER_PROOF is off)"));
+    else {
+      const signerD = countingSigner(account.signer);
+      const noBuyerProof = { file: null, path: null, reason: "none, on purpose (negative test)" };
+      const res = await payingFetch({ address: account.address, signer: signerD }, limits, lookup, { onOffer, buyerProof: noBuyerProof })(registered, request);
+      const error = res.status === 402 ? paymentRequiredOf(res)?.error ?? "" : "";
+      const ok = error === "buyer_proof_required";
+      console.log(ok
+        ? `   ${green("✓ refused by the gateway before verify or settle:")} ${error} ${dim(`(our ${signerD.signatures()} signed payment was never submitted)`)}`
+        : red(`   ✗ NOT refused as expected: HTTP ${res.status} ${error}`));
+      buyerSide = ok;
+    }
   } finally {
     await Promise.all([fakeA.close(), fakeB.close(), fakeC.close()]);
   }
@@ -278,8 +302,10 @@ async function negativeTest(account: ReturnType<typeof buyerAccount>, balance: R
   const unchanged = start !== null && end === start;
   console.log(`\n   signatures made with the buyer's key: ${signer.signatures()}; signed payments received by the fake sellers: ${received}`);
   console.log(`   buyer balance: ${ccd(start)} → ${ccd(end)} ${unchanged ? green("(unchanged)") : red(start === null || end === null ? "(could not read)" : "(CHANGED)")}`);
-  const passed = outcomes.length === 3 && outcomes.every(Boolean) && signer.signatures() === 0 && received === 0 && unchanged;
-  console.log(passed ? green("   Negative test passed: all three refused before signing, nothing paid.") : red("   Negative test FAILED."));
+  const passed = outcomes.length === 3 && outcomes.every(Boolean) && signer.signatures() === 0 && received === 0 && unchanged && buyerSide !== false;
+  console.log(passed
+    ? green(`   Negative test passed: all three refused before signing${buyerSide ? ", the buyer without a proof refused by the gateway" : ""}, nothing paid.`)
+    : red("   Negative test FAILED."));
   if (!passed) process.exitCode = 1;
 }
 

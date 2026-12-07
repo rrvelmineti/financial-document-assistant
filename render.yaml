@@ -135,6 +135,11 @@ services:
       # The committed seller proof (gateway/concordium-proof.json) is adult-only. /try passes this to its buyer.
       - key: PROOF_FACTS
         value: "adult"
+      # "1": every paid request must carry the buyer's zero-knowledge identity proof (x402 extension
+      # concordium-buyer-proof), checked before the facilitator verifies or settles; refused buyers pay nothing.
+      # Off until the demo buyer's proof (buyer/proofs/demo-buyer.json) is committed: /try and npm run demo attach it.
+      - key: REQUIRE_BUYER_PROOF
+        value: "0"
       # Audit-head anchoring runs off the gateway: the owner runs `npm run audit:anchor` at checkpoints with the seller
       # key on their own machine. Never set SELLER_PRIVATE_KEY here (it controls the registry entry). The periodic job
       # (AUDIT_ANCHOR_INTERVAL_MINUTES + a dedicated ANCHOR_ADDRESS / ANCHOR_PRIVATE_KEY) is for production and stays unset.

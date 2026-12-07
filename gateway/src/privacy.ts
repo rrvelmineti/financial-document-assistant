@@ -14,7 +14,7 @@
  * can check only that it links to the record before it.
  */
 import { createHash, randomBytes, timingSafeEqual } from "node:crypto";
-import type { AuditRecord, SettlementStatus, StoredAudit } from "./audit.js";
+import type { AuditRecord, BuyerProofOutcome, SettlementStatus, StoredAudit } from "./audit.js";
 
 export const RECEIPT_HEADER = "x-va-receipt";
 
@@ -31,6 +31,8 @@ export interface PublicFields {
   transaction: string | null;
   /** Set only on records of the fault-injection demo. */
   fault_injection?: true;
+  /** Set only when buyer identity proofs were required: verified, missing or invalid. */
+  buyer_proof?: BuyerProofOutcome;
 }
 
 export interface AuditView {
@@ -94,6 +96,7 @@ export function publicFields(row: StoredAudit): PublicFields {
     settlement_status: r.payment.settlement_status,
     transaction: r.payment.transaction,
     ...(r.fault_injection ? { fault_injection: true as const } : {}),
+    ...(r.buyer_proof ? { buyer_proof: r.buyer_proof } : {}),
   };
 }
 

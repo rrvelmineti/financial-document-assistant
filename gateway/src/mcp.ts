@@ -26,6 +26,7 @@ import type { AuditStore, SettlementStatus } from "./audit.js";
 import { auditBase, callEngine, type Draft, emptyResult, parseAsk, paymentFields, publicBody, QUESTION_MAX, QUESTION_MIN, resultFields } from "./ask.js";
 import type { Config } from "./config.js";
 import { newReceipt } from "./privacy.js";
+import { buyerProofExtensions, type buyerProofGate } from "./buyer-proof.js";
 
 export const MCP_TOOL = "ask_verified";
 export const MCP_PATH = "/mcp";
@@ -55,10 +56,14 @@ export interface McpDeps {
   facilitator: FacilitatorClient;
   audit: AuditStore;
   engineFetch: typeof fetch;
+  /** The buyer-proof gate shared with POST /ask (REQUIRE_BUYER_PROOF). */
+  gate: ReturnType<typeof buyerProofGate>;
 }
 
-export function mcpRouter({ config, facilitator, audit, engineFetch }: McpDeps): Router {
-  const resourceServer = new x402ResourceServer(facilitator).register(config.network as `${string}:${string}`, new ExactConcordiumScheme());
+export function mcpRouter({ config, facilitator, audit, engineFetch, gate }: McpDeps): Router {
+  const resourceServer = new x402ResourceServer(facilitator)
+    .register(config.network as `${string}:${string}`, new ExactConcordiumScheme())
+    .onBeforeVerify(gate.hook("mcp"));
   const description = MCP_TOOL_DESCRIPTION;
 
   // The offer needs the facilitator's supported kinds (the fee payer), so build it on first use and keep it.
@@ -76,6 +81,7 @@ export function mcpRouter({ config, facilitator, audit, engineFetch }: McpDeps):
       return createPaymentWrapper(resourceServer, {
         accepts,
         resource: { url: `${config.publicUrl}${MCP_PATH}`, description, mimeType: "application/json", serviceName: "VerifiedAnswers" },
+        ...(buyerProofExtensions(config) ? { extensions: buyerProofExtensions(config) } : {}),
       });
     })().catch((error) => {
       wrapper = null; // try again on the next call
@@ -93,7 +99,7 @@ export function mcpRouter({ config, facilitator, audit, engineFetch }: McpDeps):
       const { question, documentIds } = parsed;
       const id = randomUUID();
       const payload = ctx.meta?.[MCP_PAYMENT_META_KEY] as PaymentPayload | undefined;
-      const base = auditBase(config, { id, question, documentIds, transport: "mcp" });
+      const base = { ...auditBase(config, { id, question, documentIds, transport: "mcp" }), ...(gate.take(payload) ? { buyer_proof: "verified" as const } : {}) };
       const payment = paymentFields(config, payload);
       const receipt = newReceipt();
       let result;

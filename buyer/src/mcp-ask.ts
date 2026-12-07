@@ -88,6 +88,9 @@ async function main() {
   const client = await payingMcp(account, limits, knownSellers(seller), endpoint, {
     sellerIdentity,
     onOffer: (offer: Offer) => console.log(dim(`   PaymentRequired: ${offerPrice(offer)} to ${offer.payTo} on ${offer.network}; signing a sponsored transfer (not submitted by us)`)),
+    onBuyerProof: (use) => console.log(use.attached
+      ? dim(`   the seller requires a buyer identity proof (${use.facts.join(", ")}); attaching ours (bound to ${use.account}; nothing revealed)`)
+      : `   the seller requires a buyer identity proof (${use.facts.join(", ")}), and we have none to attach: ${use.reason}`),
   });
   const { tools } = await client.client.listTools();
   console.log(`   tools: ${tools.map((t) => t.name).join(", ")}`);

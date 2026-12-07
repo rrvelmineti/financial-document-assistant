@@ -50,7 +50,7 @@ export interface TryConfig {
 
 const PASS_THROUGH = [
   "ENGINE_URL", "FACILITATOR_URL", "WARMUP_SECONDS", "CONCORDIUM_MCP_URL", "CONCORDIUM_MCP_NETWORK", "MAX_PRICE_MICROCCD", "NODE_EXTRA_CA_CERTS",
-  "PROOF_FACTS", "CONCORDIUM_VERIFIER_URL",
+  "PROOF_FACTS", "CONCORDIUM_VERIFIER_URL", "BUYER_PROOF_FILE",
 ];
 
 export function loadTryConfig(env: NodeJS.ProcessEnv = process.env): TryConfig {
@@ -264,7 +264,7 @@ export function redact(text: string, key: string): string {
 
 const EVENT_TYPES = new Set([
   "search", "candidate", "wake_missing", "wake_start", "wake_ready", "skip", "trust", "seller_identity", "balance", "question",
-  "offer", "vetted", "signed", "refused", "http_error", "answer", "audit", "done", "error",
+  "offer", "vetted", "buyer_proof", "signed", "refused", "http_error", "answer", "audit", "done", "error",
 ]);
 
 const sameEndpoint = (a: unknown, b: string) => typeof a === "string" && a.replace(/\/+$/, "") === b.replace(/\/+$/, "");
@@ -282,6 +282,8 @@ export function pageEvent(e: RunEvent, publicUrl: string): RunEvent | null {
     };
   }
   if (e.type === "audit") return { type: "audit", auditUrl: e.auditUrl, ok: e.ok, problems: e.problems, check: e.check };
+  if (e.type === "buyer_proof") // no server paths on the page
+    return { ...e, reason: e.attached ? null : "no usable buyer proof for the demo buyer on this server (BUYER_PROOF_FILE)" };
   if (e.type === "seller_identity")
     return { ...e, proofUrl: typeof e.proofUrl === "string" && e.proofUrl.startsWith(`${publicUrl}/`) ? e.proofUrl : null };
   return e;
@@ -581,6 +583,9 @@ export const TRY_JS = `"use strict";
       case "question": return add("info", ["POST ", el("span", "mono", endpoint), " from the Agent Card, without payment first\\u2026"]);
       case "offer": return add("ok", ["HTTP 402 Payment Required from ", el("span", "mono", e.endpoint), ": " + e.price + " to ", el("span", "mono", e.payTo)]);
       case "vetted": return add("ok", ["payTo = on-chain agentWallet ", el("span", "mono", e.agentWallet), "; within budget, testnet, CCD"]);
+      case "buyer_proof":
+        if (!e.attached) return add("bad", "The seller requires a buyer identity proof (" + (e.facts || []).join(", ") + "), and the demo buyer has none: " + e.reason);
+        return add("ok", ["The seller requires a buyer identity proof (" + (e.facts || []).join(", ") + "): the demo buyer attaches its zero-knowledge proof, bound to ", el("span", "mono", e.account), "; nothing revealed"]);
       case "signed": return add("ok", "Payment signed by the demo buyer (a sponsored transfer, submitted by the facilitator only if the answer is verified)");
       case "refused": return add("bad", "Refused before signing: " + e.reason);
       case "http_error": return add("bad", "HTTP " + e.status + ": " + e.error);

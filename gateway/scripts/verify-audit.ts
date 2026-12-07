@@ -46,6 +46,15 @@ const faults = rows.filter((r) => r.record_json && JSON.parse(r.record_json).fau
 console.log(`${charged} settled (charged), ${rows.length - charged} not charged${faults ? `; ${faults} fault-injection demo record(s), all expected free` : ""}`);
 const chargedFault = rows.find((r) => r.record_json && JSON.parse(r.record_json).fault_injection === true && settlementOf(r) === "settled");
 if (chargedFault) console.log(`FAULT-INJECTION RECORD #${chargedFault.seq} WAS CHARGED`);
+// REQUIRE_BUYER_PROOF records: "verified" may be charged; "missing" and "invalid" refusals never reach settlement.
+const proofOf = (r: View) => (r.record_json ? JSON.parse(r.record_json).buyer_proof : undefined) as string | undefined;
+const proofs = rows.filter((r) => proofOf(r));
+if (proofs.length) {
+  const refused = proofs.filter((r) => proofOf(r) !== "verified");
+  console.log(`buyer identity proofs: ${proofs.length - refused.length} verified, ${refused.length} refused (missing or invalid), none charged`);
+}
+const chargedRefusal = rows.find((r) => proofOf(r) && proofOf(r) !== "verified" && settlementOf(r) === "settled");
+if (chargedRefusal) console.log(`BUYER-PROOF REFUSAL #${chargedRefusal.seq} WAS CHARGED`);
 
 let ownOk = true;
 const ownId = process.env.AUDIT_ID?.trim();
@@ -75,4 +84,4 @@ else {
   const newest = anchors.at(-1)!;
   console.log(`on-chain anchors: ${anchors.length} checked, ${anchorsOk ? "all match" : "MISMATCH"}; records after #${newest.seq} are covered by the hash chain only until the next anchor`);
 }
-if (!check.ok || tip !== head.record_hash || !ownOk || chargedFault || !anchorsOk) process.exit(1);
+if (!check.ok || tip !== head.record_hash || !ownOk || chargedFault || chargedRefusal || !anchorsOk) process.exit(1);

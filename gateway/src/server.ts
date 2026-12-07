@@ -1,3 +1,4 @@
+import { createServer } from "node:http";
 import { readFile } from "node:fs/promises";
 import { HTTPFacilitatorClient } from "@x402/core/server";
 import { chainOptionsFromEnv, startAnchorJob } from "./anchor.js";
@@ -7,6 +8,7 @@ import { loadConfig } from "./config.js";
 import { loadTryConfig } from "./try.js";
 
 const config = loadConfig();
+const MAX_HEADER_BYTES = 64 * 1024;
 
 const audit: AuditStore = config.databaseUrl
   ? await PgAuditStore.connect(config.databaseUrl)
@@ -33,8 +35,11 @@ const facilitator = new HTTPFacilitatorClient({
 
 const tryConfig = loadTryConfig();
 const app = createApp({ config, facilitator, audit, agentCard, sellerProof, tryIt: { tryConfig } });
-const server = app.listen(config.port, () => {
+// 64 KiB of request headers (Node's default is 16 KiB): with REQUIRE_BUYER_PROOF the PAYMENT-SIGNATURE header also
+// carries the buyer's zero-knowledge proof (an adult-only proof adds about 5 KB).
+const server = createServer({ maxHeaderSize: MAX_HEADER_BYTES }, app).listen(config.port, () => {
   console.log(`[gateway] VerifiedAnswers on :${config.port} (${config.network}), ${config.priceAmount} ${config.priceAsset} per verified answer, payTo ${config.sellerAddress}`);
+  if (config.requireBuyerProof) console.log(`[gateway] buyer identity proofs required (${config.proofFacts.join(", ")})`);
 });
 
 // Off by default: the owner anchors at checkpoints with `npm run audit:anchor`. Only a dedicated anchoring
