@@ -143,7 +143,7 @@ async function main() {
     await client.close();
   }
 
-  step(4, "Summary");
+  step(5, "Summary");
   const end = await balance(account.address);
   console.log(`   asked ${plan.length} over MCP, paid for verified answers: ${ccd(paid)}; balance ${ccd(start)} → ${ccd(end)}`);
   if (failures) {
