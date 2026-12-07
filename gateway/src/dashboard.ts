@@ -2,9 +2,14 @@
  * GET /dashboard: one plain HTML page for people (judges, buyers, the seller) to see the agent at a glance:
  * its registry identity and live badge status, its price, and the latest audit records with links to the
  * settlement transactions on CCDExplorer. No scripts, no external assets; everything user-supplied is escaped.
+ *
+ * Private by default: a row shows its sequence, time, verdict, charge, transaction and hashes. The question and
+ * the evidence appear only on records this viewer may open (the demo buyer's public demo data, or every record
+ * for the operator with ADMIN_TOKEN).
  */
 import { CONCORDIUM_MAINNET_CAIP2, CONCORDIUM_NETWORK_TO_EXPLORER, CONCORDIUM_TESTNET_CAIP2 } from "@x402/concordium";
-import type { StoredAudit } from "./audit.js";
+import type { AuditRecord, SettlementStatus } from "./audit.js";
+import type { AuditView } from "./privacy.js";
 import { TESTNET_REGISTRY } from "./config.js";
 
 export const DASHBOARD_RECORDS = 20;
@@ -68,8 +73,8 @@ export interface DashboardData {
   sellerAddress: string;
   price: { amount: string; asset: string };
   badge: BadgeStatus;
-  /** Newest first. */
-  records: StoredAudit[];
+  /** Newest first, as this viewer may see them. */
+  records: AuditView[];
   head: { seq: number; record_hash: string } | null;
 }
 
@@ -90,7 +95,7 @@ const utc = (iso: string) => (/^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d/.test(iso) ? `${i
 
 const explorerBase = (network: string) => CONCORDIUM_NETWORK_TO_EXPLORER.get(network as never) ?? null;
 
-export function verdictLabel(r: StoredAudit["record"]["result"]): string {
+export function verdictLabel(r: { status: string; billable: boolean }): string {
   switch (r.status) {
     case "answered":
       return r.billable ? "Verified answer" : "Answered, a citation failed";
@@ -121,7 +126,7 @@ export function officialSourceUrl(value: unknown): string | null {
 }
 
 /** "Verifier quote-and-figure/2 · 1 of 1 citations verified · 2 of 2 figures verified" */
-export function verificationLine(r: StoredAudit["record"]["result"]): string | null {
+export function verificationLine(r: AuditRecord["result"]): string | null {
   const v = r.verification;
   if (!v) return null;
   const plural = (n: number, word: string) => `${n} ${word}${n === 1 ? "" : "s"}`;
@@ -132,8 +137,10 @@ export function verificationLine(r: StoredAudit["record"]["result"]): string | n
   ].join(" · ");
 }
 
-export function chargeLabel(p: StoredAudit["record"]["payment"]): { text: string; charged: boolean } {
-  if (p.settlement_status === "settled" && p.transaction) return { text: `Charged ${formatAmount(p.amount, p.asset)}`, charged: true };
+/** Charged or free. The amount is shown only where the record is open (it is part of the private half). */
+export function chargeLabel(p: { settlement_status: SettlementStatus; transaction: string | null; amount?: string; asset?: string }): { text: string; charged: boolean } {
+  if (p.settlement_status === "settled" && p.transaction)
+    return { text: p.amount && p.asset ? `Charged ${formatAmount(p.amount, p.asset)}` : "Charged", charged: true };
   switch (p.settlement_status) {
     case "settle_failed":
       return { text: "Free (settlement failed, answer withheld)", charged: false };
@@ -160,25 +167,32 @@ export function renderDashboard(d: DashboardData): string {
   }[d.badge.state];
   const issues = d.badge.issues.length ? `<ul class="issues">${d.badge.issues.map((i) => `<li>${esc(i)}</li>`).join("")}</ul>` : "";
 
+  const visibilityNote = { demo: "demo buyer: public demo data", operator: "operator view", payer: "your record", public: "" };
   const rows = d.records
     .map((row) => {
-      const { record } = row;
-      const charge = chargeLabel(record.payment);
-      const tx = record.payment.transaction;
+      const pub = row.public;
+      const record = row.record;
+      const charge = chargeLabel({ ...pub, amount: record?.payment.amount, asset: record?.payment.asset });
+      const tx = pub.transaction;
       const txCell = tx ? link(explorer ? `${explorer}/transaction/${tx}` : null, `${tx.slice(0, 10)}…`, "mono") : `<span class="muted">none</span>`;
+      const question = record
+        ? `${esc(record.request.question)}${evidence(record.result)}<br><span class="muted">${esc(visibilityNote[row.visibility])}</span>`
+        : `<span class="muted">private</span>`;
+      const hash = (h: string) => `<span class="mono" title="${esc(h)}">${esc(h.slice(0, 12))}…</span>`;
       return `<tr>
-<td data-label="Time" class="t">${esc(utc(record.finished_at))}</td>
-<td data-label="Question" class="q">${esc(record.request.question)}${evidence(record.result)}</td>
-<td data-label="Verdict">${esc(verdictLabel(record.result))}${record.request.transport === "mcp" ? `<br><span class="muted">via MCP</span>` : ""}</td>
+<td data-label="Seq"><a class="mono" href="${esc(`${d.publicUrl}/audit/${row.id}`)}">#${row.seq}</a></td>
+<td data-label="Time" class="t">${esc(utc(pub.finished_at))}</td>
+<td data-label="Question" class="q">${question}</td>
+<td data-label="Verdict">${esc(verdictLabel({ status: pub.verdict, billable: pub.billable }))}${record?.request.transport === "mcp" ? `<br><span class="muted">via MCP</span>` : ""}</td>
 <td data-label="Charge"><span class="pill ${charge.charged ? "paid" : "free"}">${esc(charge.text)}</span></td>
-<td data-label="Verifier"><span class="mono">${esc(record.result.verifier_version ?? "–")}</span></td>
-<td data-label="Audit hash"><a class="mono" href="${esc(`${d.publicUrl}/audit/${row.id}`)}" title="${esc(row.record_hash)}">#${row.seq} ${esc(row.record_hash.slice(0, 12))}…</a></td>
 <td data-label="CCDExplorer">${txCell}</td>
+<td data-label="Record hash">${hash(row.record_hash)}</td>
+<td data-label="Previous hash">${hash(row.prev_hash)}</td>
 </tr>`;
     })
     .join("\n");
 
-  function evidence(r: StoredAudit["record"]["result"]): string {
+  function evidence(r: AuditRecord["result"]): string {
     const cites = (r.citations ?? [])
       .map((c) => {
         const url = officialSourceUrl(c.source_url);
@@ -192,7 +206,7 @@ export function renderDashboard(d: DashboardData): string {
     return `<div class="ev">${answer}${cites ? `<ul class="cites">${cites}</ul>` : ""}${line ? `<p class="vline muted">${esc(line)}</p>` : ""}</div>`;
   }
 
-  const charged = d.records.filter((r) => chargeLabel(r.record.payment).charged).length;
+  const charged = d.records.filter((r) => chargeLabel(r.public).charged).length;
 
   return `<!DOCTYPE html>
 <html lang="en">
@@ -281,14 +295,14 @@ footer { margin: 24px 0 8px; font-size: .85em; }
 ${
   d.records.length
     ? `<table>
-<thead><tr><th>Time</th><th>Question</th><th>Verdict</th><th>Charge</th><th>Verifier</th><th>Audit hash</th><th>CCDExplorer</th></tr></thead>
+<thead><tr><th>Seq</th><th>Time</th><th>Question</th><th>Verdict</th><th>Charge</th><th>CCDExplorer</th><th>Record hash</th><th>Previous hash</th></tr></thead>
 <tbody>
 ${rows}
 </tbody>
 </table>`
     : `<p class="muted">No requests yet.</p>`
 }
-<footer class="muted">Badge checked ${esc(utc(d.badge.checkedAt))}. Each audit hash is sha256(prev_hash + record_json): ${link(`${d.publicUrl}/audit?after=0&limit=100`, "the full chain as JSON")}.</footer>
+<footer class="muted">Badge checked ${esc(utc(d.badge.checkedAt))}. Audit records are private by default: questions and payers are shown only for the demo buyer's records (public demo data); a payer opens its own record with the receipt token from its paid response. Each record hash is sha256(prev_hash + record_json), and record_json commits to the private part, so ${link(`${d.publicUrl}/audit?after=0&limit=100`, "the full chain as JSON")} can be verified by anyone.</footer>
 </main>
 </body>
 </html>

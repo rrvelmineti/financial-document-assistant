@@ -112,3 +112,7 @@ services:
         sync: false
       - key: AGENT_TOKEN_ADDRESS       # set after `npm run register`
         sync: false
+      - key: DEMO_BUYER_ADDRESS        # the demo buyer's account: its audit records are public demo data
+        sync: false
+      - key: ADMIN_TOKEN               # operator token that opens every audit record (secret; leave empty to disable)
+        sync: false

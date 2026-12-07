@@ -31,6 +31,10 @@ export interface Config {
   agentId: string;
   /** Concordium's public badge check service, shown live on /dashboard. */
   badgeCheckUrl: string;
+  /** The demo buyer's account: its audit records are public demo data ("" for none). */
+  demoBuyerAddress: string;
+  /** Operator token that opens every audit record ("" disables operator access). Never logged. */
+  adminToken: string;
 }
 
 function required(env: NodeJS.ProcessEnv, name: string): string {
@@ -68,5 +72,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
     agentTokenAddress: env.AGENT_TOKEN_ADDRESS?.trim() || "",
     agentId: env.AGENT_ID?.trim() || "",
     badgeCheckUrl: (env.BADGE_CHECK_URL?.trim() || "https://agent-registry-mcp.concordium.com").replace(/\/+$/, ""),
+    demoBuyerAddress: env.DEMO_BUYER_ADDRESS?.trim() || "",
+    adminToken: env.ADMIN_TOKEN?.trim() || "",
   };
 }

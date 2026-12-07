@@ -66,6 +66,7 @@ const config: Config = {
   facilitatorToken: "", network: NETWORK, sellerAddress: SELLER, priceAmount: "50000", priceAsset: "CCD", maxTimeoutSeconds: 120,
   engineTimeoutMs: 90_000, facilitatorTimeoutMs: 90_000,
   databaseUrl: "", agentCardPath: "", agentTokenAddress: "ccd:test/cis-2:abc", agentId: "42", badgeCheckUrl: "https://badge.test",
+  demoBuyerAddress: "", adminToken: "admin-secret",
 };
 
 /** Stands in for the Concordium client scheme: a signed sponsored transaction from the buyer. */
@@ -154,6 +155,11 @@ describe("MCP tool ask_verified", () => {
     expect(row.record.payment).toMatchObject({ settlement_status: "settled", transaction: "mcptx1", payer: BUYER, amount: "50000", pay_to: SELLER });
     expect(row.record.result).toMatchObject({ status: "answered", billable: true, verification });
     expect(row.record.result.citations[0]).toMatchObject({ source_url: SOURCE, page: 45 });
+    // the receipt in the tool result opens the payer's own record; the public sees no question
+    const pub = await (await fetch(`${base}/audit/${b.audit_id}`)).json();
+    expect(JSON.stringify(pub)).not.toContain("budgetary");
+    const mine = await (await fetch(`${base}/audit/${b.audit_id}`, { headers: { "x-va-receipt": String(b.receipt_token) } })).json();
+    expect(mine).toMatchObject({ visibility: "payer", record: { request: { transport: "mcp" } } });
   });
 
   for (const [question, status] of [["withheld one", "unverified"], ["missing one", "not_found"]] as const) {
@@ -216,7 +222,7 @@ describe("MCP tool ask_verified", () => {
 
   it("is listed in the service index and on the dashboard", async () => {
     expect(await (await fetch(`${base}/`)).json()).toMatchObject({ mcp_endpoint: "http://gateway.test/mcp", mcp_tool: "ask_verified" });
-    const html = await (await fetch(`${base}/dashboard`)).text();
+    const html = await (await fetch(`${base}/dashboard`, { headers: { authorization: "Bearer admin-secret" } })).text();
     expect(html).toContain("via MCP");
     expect(html).toContain("http://gateway.test/mcp");
   });

@@ -10,8 +10,8 @@
  * is searched for AGENT_QUERY, default "verifiedanswers"); MAX_PRICE_MICROCCD; WARMUP_SECONDS;
  * CCD_SUBMIT=wallet-proxy to read the nonce and balances over HTTPS instead of gRPC on port 20000.
  */
-import { createHash } from "node:crypto";
 import { getExplorerTxUrl } from "@x402/concordium";
+import { fetchOwnRecord, ownRecordVerdict } from "./audit.js";
 import { citationLines, verificationLine } from "./format.js";
 import { payingMcp, toolBody } from "./mcp-pay.js";
 import { knownSellers, type Limits, type Offer, offerPrice } from "./pay.js";
@@ -109,13 +109,15 @@ async function main() {
 
       let auditOk = false;
       if (body.audit_url) {
-        const audit = (await (await fetch(body.audit_url)).json().catch(() => null)) as any;
-        if (audit?.record_json) {
-          const intact = createHash("sha256").update(audit.prev_hash + audit.record_json).digest("hex") === audit.record_hash;
-          const rec = JSON.parse(audit.record_json);
-          const matches = (rec.payment.transaction ?? "") === tx;
-          auditOk = intact && matches && rec.request?.transport === "mcp";
-          console.log(`   audit: ${body.audit_url} #${audit.seq} ${auditOk ? green("hash ✓") : red("MISMATCH")} ${dim(`(${rec.payment.settlement_status}, via ${rec.request?.transport ?? "http"})`)}`);
+        const own = await fetchOwnRecord(body.audit_url, body.receipt_token);
+        if (own) {
+          const { ok, problems } = ownRecordVerdict(own, { transaction: tx, transport: "mcp" });
+          auditOk = ok;
+          const marks = `hash ${own.intact ? "✓" : "✗"}${own.committed === null ? "" : ` commitment ${own.committed ? "✓" : "✗"}`}`;
+          console.log(
+            `   audit: ${body.audit_url} #${own.seq} ${ok ? green(marks) : red(`MISMATCH: ${problems.join("; ")}`)} ` +
+              dim(`(${own.settlement_status}, via ${own.transport}; opened with our receipt as ${own.visibility})`),
+          );
         }
       }
       if (expect) {

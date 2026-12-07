@@ -17,9 +17,9 @@
  * ENGINE_URL / FACILITATOR_URL (else derived from the gateway's host name); WARMUP_SECONDS (default 90, 0 = off);
  * CCD_SUBMIT=wallet-proxy to read the nonce and balances over HTTPS instead of gRPC on port 20000.
  */
-import { createHash } from "node:crypto";
 import { decodePaymentResponseHeader } from "@x402/fetch";
 import { getExplorerTxUrl } from "@x402/concordium";
+import { fetchOwnRecord, ownRecordVerdict } from "./audit.js";
 import { startFakeSeller, hijack } from "./fake-seller.js";
 import { citationLines, verificationLine } from "./format.js";
 import { countingSigner, knownSellers, type Limits, type Offer, offerPrice, PaymentRefused, payingFetch } from "./pay.js";
@@ -197,12 +197,15 @@ async function main() {
     } else console.log(dim("   settlement: none — our signed transaction was never submitted"));
     if (before !== null && after !== null) console.log(`   balance: ${ccd(before)} → ${ccd(after)} (${after === before ? "unchanged" : `-${ccd(before - after)}`})`);
 
-    const audit = (await (await fetch(body.audit_url)).json().catch(() => null)) as any;
-    if (audit?.record_json) {
-      const intact = createHash("sha256").update(audit.prev_hash + audit.record_json).digest("hex") === audit.record_hash;
-      const rec = JSON.parse(audit.record_json);
-      const matches = (rec.payment.transaction ?? "") === (receipt?.transaction ?? "");
-      console.log(`   audit: ${body.audit_url} #${audit.seq} ${intact && matches ? green("hash ✓") : red("MISMATCH")} ${dim(`(${rec.payment.settlement_status})`)}`);
+    // Private by default: the receipt_token opens our own record, which we check (hash, commitment, transaction).
+    const own = await fetchOwnRecord(body.audit_url, body.receipt_token);
+    if (own) {
+      const { ok, problems } = ownRecordVerdict(own, { transaction: receipt?.transaction ?? "", question });
+      const marks = `hash ${own.intact ? "✓" : "✗"}${own.committed === null ? "" : ` commitment ${own.committed ? "✓" : "✗"}`}`;
+      console.log(
+        `   audit: ${body.audit_url} #${own.seq} ${ok ? green(marks) : red(`MISMATCH: ${problems.join("; ")}`)} ` +
+          dim(`(${own.settlement_status}; opened with our receipt as ${own.visibility}; the public sees only hashes, verdict and charge)`),
+      );
     }
   }
 

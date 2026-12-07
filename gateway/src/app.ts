@@ -6,7 +6,9 @@
  *                the engine answers, and the payment is settled only if the answer is billable.
  *                Free outcomes skip settlement, so the buyer's transaction is never submitted.
  *   GET  /.well-known/agent-card.json   the Agent Card, served byte for byte (its hash is on chain).
- *   GET  /audit/:id, /audit/head, /audit?after=&limit=   the hash-chained audit log.
+ *   GET  /audit/:id, /audit/head, /audit?after=&limit=   the hash-chained audit log, private by default: anyone
+ *                sees hashes, verdict, charge and transaction; the payer opens its own record with its receipt
+ *                (X-VA-Receipt), the operator every record with ADMIN_TOKEN, and the demo buyer's records are public.
  *   GET  /dashboard   a plain HTML page: the agent, its live badge status, its price and the latest audit records.
  */
 import { randomUUID } from "node:crypto";
@@ -17,6 +19,7 @@ import type { SettleResponse } from "@x402/core/types";
 import { ExactConcordiumScheme } from "@x402/concordium/exact/server";
 import { getExplorerTxUrl } from "@x402/concordium";
 import { type AuditRecord, type AuditStore, type SettlementStatus } from "./audit.js";
+import { accessFrom, newReceipt, RECEIPT_HEADER, viewOf } from "./privacy.js";
 import { auditBase, callEngine, type Draft, emptyResult, parseAsk, payerFromHeader, paymentFields, publicBody, resultFields } from "./ask.js";
 import type { EngineResult } from "./billing.js";
 import type { Config } from "./config.js";
@@ -38,14 +41,18 @@ export interface AppDeps {
 }
 
 export function createApp({ config, facilitator, audit, engineFetch = fetch, agentCard = null, badgeFetch = fetch }: AppDeps) {
-  const pending = new Map<string, { draft: Draft; timer: NodeJS.Timeout }>();
+  const pending = new Map<string, { draft: Draft; receiptSha256: string; timer: NodeJS.Timeout }>();
+  const accessOf = (req: Request) =>
+    accessFrom({ authorization: req.header("authorization"), receipt: req.header(RECEIPT_HEADER) }, config);
+  /** The list and the dashboard never take a receipt: a receipt opens only its own record, at /audit/:id. */
+  const listAccessOf = (req: Request) => ({ ...accessOf(req), receiptSha256: null });
 
   async function finalize(id: string, status: SettlementStatus, settle?: Partial<SettleResponse>, error?: string) {
     const entry = pending.get(id);
     if (!entry) return;
     pending.delete(id);
     clearTimeout(entry.timer);
-    const { draft } = entry;
+    const { draft, receiptSha256 } = entry;
     const record: AuditRecord = {
       ...draft,
       finished_at: new Date().toISOString(),
@@ -58,7 +65,7 @@ export function createApp({ config, facilitator, audit, engineFetch = fetch, age
       },
     };
     try {
-      await audit.append(record);
+      await audit.append(record, { receiptSha256 });
     } catch (e) {
       console.error(`[audit] could not write record ${id}:`, e);
     }
@@ -122,8 +129,10 @@ export function createApp({ config, facilitator, audit, engineFetch = fetch, age
   });
 
   const badge = badgeChecker({ tokenAddress: config.agentTokenAddress, network: config.network, base: config.badgeCheckUrl, fetchImpl: badgeFetch });
-  app.get("/dashboard", async (_req, res) => {
-    const [status, records, head] = await Promise.all([badge(), audit.latest(DASHBOARD_RECORDS), audit.head()]);
+  app.get("/dashboard", async (req, res) => {
+    const access = listAccessOf(req);
+    const [status, rows, head] = await Promise.all([badge(), audit.latest(DASHBOARD_RECORDS), audit.head()]);
+    const records = rows.map((row) => viewOf(row, access));
     res.setHeader("Content-Type", "text/html; charset=utf-8");
     res.setHeader("Cache-Control", "no-store");
     res.setHeader("Content-Security-Policy", "default-src 'none'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'");
@@ -152,7 +161,7 @@ export function createApp({ config, facilitator, audit, engineFetch = fetch, age
         "passed verification. Otherwise settlement is skipped: the signed transaction is never submitted, expires unused, and the buyer pays nothing.",
       billable: "status == 'answered' and every citation verified (quote found verbatim in the cited passage; every figure in the answer present in the cited text)",
       free: ["unverified (answer withheld)", "not_found", "no_ai", "error", "engine unavailable"],
-      response_fields: { billable: "boolean", charge: "{amount, asset}", billing_reason: "string", audit_id: "uuid" },
+      response_fields: { billable: "boolean", charge: "{amount, asset}", billing_reason: "string", audit_id: "uuid", receipt_token: "string: opens your own audit record" },
       receipt: "PAYMENT-RESPONSE header: transaction hash when charged, empty transaction when not charged",
       mcp: {
         endpoint: `${config.publicUrl}${MCP_PATH}`,
@@ -160,7 +169,15 @@ export function createApp({ config, facilitator, audit, engineFetch = fetch, age
         transport: "x402 MCP transport: PaymentRequired in the tool result, payment in _meta['x402/payment'], receipt in _meta['x402/payment-response']",
         free: "free outcomes return isError: true with charge 0, so the payment is never settled",
       },
-      audit: { head: `${config.publicUrl}/audit/head`, record: `${config.publicUrl}/audit/{audit_id}`, chain: "record_hash = sha256(prev_hash + canonical_json(record))" },
+      audit: {
+        head: `${config.publicUrl}/audit/head`,
+        record: `${config.publicUrl}/audit/{audit_id}`,
+        chain: "record_hash = sha256(prev_hash + record_json); record_json is the public half of the record",
+        privacy:
+          "Public: sequence, time, verdict, billable, settlement status, transaction, record and previous hash, and private_commitment = " +
+          "sha256(private_json), where private_json = canonical_json({salt, record}). The payer opens its own record by sending the " +
+          "response's receipt_token as the X-VA-Receipt header to the record URL, and can check the commitment.",
+      },
     });
   });
   app.get("/.well-known/agent-card.json", sendCard);
@@ -172,13 +189,15 @@ export function createApp({ config, facilitator, audit, engineFetch = fetch, age
   app.get("/audit", async (req, res) => {
     const after = Math.max(0, Number(req.query.after) || 0);
     const limit = Math.min(500, Math.max(1, Number(req.query.limit) || 100));
-    const rows = await audit.list(after, limit);
-    res.json(rows.map(({ seq, id, record_json, prev_hash, record_hash }) => ({ seq, id, record_json, prev_hash, record_hash })));
+    const access = listAccessOf(req);
+    res.setHeader("Cache-Control", "no-store");
+    res.json((await audit.list(after, limit)).map((row) => viewOf(row, access)));
   });
   app.get("/audit/:id", async (req, res) => {
     const row = await audit.get(req.params.id);
     if (!row) return void res.status(404).json({ error: "No such audit record." });
-    res.json(row);
+    res.setHeader("Cache-Control", "no-store");
+    res.json(viewOf(row, accessOf(req)));
   });
 
   // The MCP route takes its payment inside the tool call (x402 MCP transport), so it sits before the HTTP 402 middleware.
@@ -193,6 +212,7 @@ export function createApp({ config, facilitator, audit, engineFetch = fetch, age
     const { payload } = payerFromHeader(req.header("payment-signature") ?? req.header("x-payment"));
     const base = auditBase(config, { id, question, documentIds, transport: "http" });
     const payment = paymentFields(config, payload);
+    const receipt = newReceipt();
 
     let result: EngineResult;
     try {
@@ -204,19 +224,21 @@ export function createApp({ config, facilitator, audit, engineFetch = fetch, age
         finished_at: new Date().toISOString(),
         result: emptyResult("engine_error", message),
         payment: { ...payment, settlement_status: "not_attempted", transaction: null, error: null },
-      }).catch((e) => console.error("[audit]", e));
-      return void res.status(502).json({ error: "The answering engine is unavailable. You have not been charged.", audit_id: id });
+      }, { receiptSha256: receipt.sha256 }).catch((e) => console.error("[audit]", e));
+      return void res
+        .status(502)
+        .json({ error: "The answering engine is unavailable. You have not been charged.", audit_id: id, receipt_token: receipt.token });
     }
 
     const draft: Draft = { ...base, result: resultFields(result), payment };
     // If no settle hook fires (e.g. the connection drops mid-settlement), still keep a record.
     const timer = setTimeout(() => void finalize(id, "unknown"), PENDING_TTL_MS);
     timer.unref();
-    pending.set(id, { draft, timer });
+    pending.set(id, { draft, receiptSha256: receipt.sha256, timer });
 
     res.setHeader(AUDIT_ID_HEADER, id);
     res.setHeader(BILLABLE_HEADER, String(draft.result.billable));
-    res.json(publicBody(config, id, result));
+    res.json(publicBody(config, id, result, receipt.token));
   });
 
   return app;

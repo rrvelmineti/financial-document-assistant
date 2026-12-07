@@ -25,6 +25,7 @@ import { z } from "zod";
 import type { AuditStore, SettlementStatus } from "./audit.js";
 import { auditBase, callEngine, type Draft, emptyResult, parseAsk, paymentFields, publicBody, QUESTION_MAX, QUESTION_MIN, resultFields } from "./ask.js";
 import type { Config } from "./config.js";
+import { newReceipt } from "./privacy.js";
 
 export const MCP_TOOL = "ask_verified";
 export const MCP_PATH = "/mcp";
@@ -84,7 +85,7 @@ export function mcpRouter({ config, facilitator, audit, engineFetch }: McpDeps):
   async function askVerified(args: Record<string, unknown>, extra: unknown): Promise<ToolResult> {
     const paid = await paidWrapper();
     // What the paid handler learned, for the audit record written once the settlement outcome is known.
-    const call: { draft?: Draft } = {};
+    const call: { draft?: Draft; receiptSha256?: string } = {};
 
     const handler = async (input: Record<string, unknown>, ctx: { meta?: Record<string, unknown> }): Promise<ToolResult> => {
       const parsed = parseAsk(input);
@@ -94,6 +95,7 @@ export function mcpRouter({ config, facilitator, audit, engineFetch }: McpDeps):
       const payload = ctx.meta?.[MCP_PAYMENT_META_KEY] as PaymentPayload | undefined;
       const base = auditBase(config, { id, question, documentIds, transport: "mcp" });
       const payment = paymentFields(config, payload);
+      const receipt = newReceipt();
       let result;
       try {
         result = await callEngine(config, engineFetch, question, documentIds);
@@ -105,15 +107,19 @@ export function mcpRouter({ config, facilitator, audit, engineFetch }: McpDeps):
             finished_at: new Date().toISOString(),
             result: emptyResult("engine_error", message),
             payment: { ...payment, settlement_status: "not_attempted", transaction: null, error: null },
-          })
+          }, { receiptSha256: receipt.sha256 })
           .catch((e) => console.error("[audit]", e));
         return asJson(
-          { error: "The answering engine is unavailable. You have not been charged.", audit_id: id, charge: { amount: "0", asset: config.priceAsset } },
+          {
+            error: "The answering engine is unavailable. You have not been charged.", audit_id: id, receipt_token: receipt.token,
+            charge: { amount: "0", asset: config.priceAsset },
+          },
           true,
         );
       }
       call.draft = { ...base, result: resultFields(result), payment };
-      const body = publicBody(config, id, result);
+      call.receiptSha256 = receipt.sha256;
+      const body = publicBody(config, id, result, receipt.token);
       // Pay on verify: only a billable answer lets the wrapper settle.
       return asJson(body, !body.billable);
     };
@@ -145,7 +151,7 @@ export function mcpRouter({ config, facilitator, audit, engineFetch }: McpDeps):
             transaction: status === "settled" ? receipt!.transaction! : null,
             error,
           },
-        })
+        }, { receiptSha256: call.receiptSha256 })
         .catch((e) => console.error(`[audit] could not write record ${draft.id}:`, e));
     }
     return result;

@@ -134,7 +134,8 @@ npm run demo
 Finds agent 1843 in the registry, prints every trust check, then asks the five
 [demo questions](docs/DEMO-QUESTIONS.md) over HTTP. Four are verified and charged 0.05 CCD each, with a
 CCDExplorer link and the balance drop. The Apple question is not in the documents and is free; the balance is
-unchanged. Each answer's audit record is re-hashed and matched to its receipt.
+unchanged. The buyer opens each answer's audit record with the receipt token from its paid response, re-hashes it,
+checks the commitment to its private part, and matches it to its receipt.
 
 ```bash
 npm run mcp-ask -- --demo
@@ -171,8 +172,12 @@ cd gateway && npm ci && GATEWAY_URL=https://verifiedanswers-gateway.onrender.com
   the gateway holds a signature it could still settle. The buyer can check afterwards that its nonce and balance
   did not change; the demo prints the balance after every question.
 - **The audit log is hash-chained, not yet anchored on chain.** The operator could rewrite the whole chain; anchoring
-  its head on chain is planned. The public `/audit` endpoint also shows each buyer's questions and payer address;
-  production would show only hashes publicly.
+  its head on chain is planned.
+- **Audit records are private by default, with one gap.** The public sees only each record's sequence number, time,
+  verdict, charge, transaction, record hash and previous hash. Questions and payer addresses are shown only for the
+  demo buyer's records (public demo data), to the payer with its receipt token, and to the operator. The hashed
+  record commits to the private part, so anyone can still verify the whole chain. The gap: a charged answer's
+  transaction on CCDExplorer shows the payer's account, as every on-chain transfer does.
 - **0.05 CCD is a testnet demo price.** Settling one payment costs the sponsor about 6.84 CCD in fees
   ([unit economics](docs/PATH-TO-PRODUCTION.md#5-unit-economics)).
 - **A free answer still costs us a model call.** Verifying the payment first limits this to funded, identified

@@ -46,6 +46,8 @@ Write down the three addresses. Keep the three keys in a password manager.
    | gateway | `ENGINE_URL` | `https://verifiedanswers-engine.onrender.com` |
    | gateway | `FACILITATOR_URL` | `https://verifiedanswers-facilitator.onrender.com` |
    | gateway | `AGENT_ID`, `AGENT_TOKEN_ADDRESS` | leave empty for now |
+   | gateway | `DEMO_BUYER_ADDRESS` | buyer address: its audit records are shown in full as public demo data |
+   | gateway | `ADMIN_TOKEN` | a long random secret for the operator's view of the audit log (optional) |
 
    `INTERNAL_API_KEY` and `FACILITATOR_TOKEN` are generated and shared between the services automatically.
 3. **Wait for the engine's first deploy.** `backend/seed.py` embeds the three PDFs, about 1,700 passages, so the first start takes a few minutes. Later deploys skip files that are already indexed.
@@ -195,6 +197,22 @@ cd gateway && GATEWAY_URL=https://<gateway> npm run audit:verify
 ```
 
 This replays every record, recomputes the hash chain and compares it with `/audit/head`.
+
+Records are private by default. The public sees each record's sequence number, time, verdict, charge, transaction,
+record hash and previous hash. Each record's hashed `record_json` also carries `private_commitment`: the SHA-256 of
+its private part (the question, answer, citations, payer and so on, with a random salt). That is why anyone can
+verify the whole chain without seeing the private parts. The script also checks the commitment of every private
+part it can open:
+
+- the demo buyer's records (`DEMO_BUYER_ADDRESS` on the gateway) are public demo data and are opened for everyone;
+- `ADMIN_TOKEN=<operator token> npm run audit:verify` opens and checks every record;
+- a buyer checks its own record with the `receipt_token` from its paid response:
+  `AUDIT_ID=<audit_id> AUDIT_RECEIPT=<receipt_token> npm run audit:verify`. By hand, send the token as the
+  `X-VA-Receipt` header to `/audit/<audit_id>`.
+
+Records written before private audit (v1) hashed the full record. The demo buyer's v1 records stay public. Any
+other v1 record shows only its hashes and public fields, and the public check can confirm only its link to the
+previous record.
 
 ## Switching plans
 

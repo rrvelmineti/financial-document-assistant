@@ -48,7 +48,7 @@ export function payerFromHeader(header: string | undefined): { payload: PaymentP
 export function auditBase(config: Config, opts: { id: string; question: string; documentIds: number[] | null; transport: Transport }) {
   const endpoint = opts.transport === "mcp" ? `${config.publicUrl}/mcp` : `${config.publicUrl}/ask`;
   return {
-    v: 1 as const,
+    v: 2 as const,
     id: opts.id,
     started_at: new Date().toISOString(),
     agent: {
@@ -125,12 +125,16 @@ export function emptyResult(status: string, reason: string): AuditRecord["result
   };
 }
 
-/** What the buyer receives, the same over HTTP and MCP. */
-export function publicBody(config: Config, id: string, result: EngineResult) {
+/**
+ * What the buyer receives, the same over HTTP and MCP. `receipt_token` opens the buyer's own audit record:
+ * send it as the X-VA-Receipt header to `audit_url` (the public view shows only hashes and the verdict).
+ */
+export function publicBody(config: Config, id: string, result: EngineResult, receiptToken: string) {
   const billable = isBillable(result);
   return {
     audit_id: id,
     audit_url: `${config.publicUrl}/audit/${id}`,
+    receipt_token: receiptToken,
     billable,
     charge: billable ? { amount: config.priceAmount, asset: config.priceAsset } : { amount: "0", asset: config.priceAsset },
     billing_reason: billingReason(result),

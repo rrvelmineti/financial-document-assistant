@@ -62,9 +62,11 @@ stateless) through the x402 MCP transport (`@x402/mcp`), with the same Concordiu
 Every Concordium account comes from an identity verified by an identity provider. So the money goes to an identified party, without the buyer learning who that party is. This is a property of the accounts: no identity proof is requested or checked per request.
 
 **An audit log you can check.**
-- Every request to the paid route appends one record to a Postgres table that is append-only (a trigger rejects UPDATE and DELETE) and hash-chained (`record_hash = sha256(prev_hash + canonical_json(record))`).
-- The response carries the `audit_id`. The buyer re-hashes its record and confirms that the record's transaction matches its receipt.
-- `npm run audit:verify` replays the whole chain.
+- Every request to the paid route appends one record to a Postgres table that is append-only (a trigger rejects UPDATE and DELETE) and hash-chained (`record_hash = sha256(prev_hash + record_json)`).
+- Records are private by default. The hashed `record_json` holds only the public fields (time, verdict, billable, settlement status, transaction) and `private_commitment = sha256(private_json)`. `private_json` is the full record (question, answer, citations, payer) with a random salt, so a short question or a known address cannot be guessed against the commitment.
+- Anyone sees each record's sequence number, time, verdict, charge, transaction, record hash and previous hash. The demo buyer's records are public demo data. A payer opens its own record with the `receipt_token` from its paid response (header `X-VA-Receipt`), and the operator opens every record with `ADMIN_TOKEN`.
+- The response carries the `audit_id` and the `receipt_token`. The buyer opens its record, re-hashes it, checks the commitment, and confirms that the record's transaction matches its receipt.
+- `npm run audit:verify` replays the whole chain publicly and checks every commitment it can open.
 
 ## Related work and how we differ
 
@@ -104,7 +106,7 @@ Article 12 requires automatic logging for high-risk AI systems. This system is p
 | (d) Natural persons involved in verification | The paying account (`payment.payer`), which is identity-backed; human reviews stay in the engine's review queue (`/api/review-queue`) |
 | Traceability | Model, `verifier_version`, engine release (git commit), engine `question_id`, verdict, billing decision and reason, settlement status and transaction hash |
 
-Integrity comes from the append-only table and the hash chain. The operator controls both, so it could still rewrite the whole chain and its head; anchoring the head on chain (planned, see [path to production](PATH-TO-PRODUCTION.md)) is what will let others detect that. For retention of at least 6 months (Art. 19), see the go-live plan.
+These fields are in each record's private part. The public part commits to it, so the chain can be verified by anyone, and the full record is shown to the payer, the operator, or anyone for the demo buyer's records. Integrity comes from the append-only table and the hash chain. The operator controls both, so it could still rewrite the whole chain and its head; anchoring the head on chain (planned, see [path to production](PATH-TO-PRODUCTION.md)) is what will let others detect that. For retention of at least 6 months (Art. 19), see the go-live plan.
 
 ## Evidence
 
@@ -171,6 +173,6 @@ All on Concordium testnet. The [README](../README.md#live-links-testnet) has the
 - The question is embedded and answered before the billing decision, so a free answer still costs us a Gemini call. Payment verification up front (signature and balance) limits abuse to funded, identified accounts.
 - The answer is generated before payment settles. If settlement fails, the gateway withholds the answer (x402 discards the buffered response) and records `settle_failed`.
 - "Never submitted" is a promise by the seller. Until the signed transfer expires (`MAX_TIMEOUT_SECONDS`, 120 s by default), the gateway holds a valid signature it could still settle. The buyer can confirm afterwards that it did not: its nonce and balance are unchanged (see the evidence files).
-- The public `/audit` endpoint shows each buyer's questions and payer address. Production would show only hashes publicly, and full records to the payer and the operator.
+- Audit records are private by default, but a charged answer's settlement transaction on CCDExplorer still shows the payer's account, as every on-chain transfer does.
 - A settled payment costs the sponsor about 6.84 CCD in fees, far above the 0.05 CCD testnet demo price. See unit economics in [PATH-TO-PRODUCTION.md](PATH-TO-PRODUCTION.md).
 - Testnet only. CCD price, no stablecoin.

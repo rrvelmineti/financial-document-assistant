@@ -11,7 +11,7 @@ import type { PaymentPayload, PaymentRequirements, SettleResponse, SupportedResp
 import { CONCORDIUM_TESTNET_CAIP2 } from "@x402/concordium";
 import { createApp } from "../src/app.js";
 import { badgeChecker, formatAmount, officialSourceUrl, renderDashboard } from "../src/dashboard.js";
-import { MemoryAuditStore, sha256Hex, verifyChain } from "../src/audit.js";
+import { canonicalJson, MemoryAuditStore, sha256Hex, verifyChain } from "../src/audit.js";
 import { isBillable } from "../src/billing.js";
 import type { Config } from "../src/config.js";
 
@@ -64,7 +64,9 @@ const config: Config = {
   facilitatorToken: "", network: NETWORK, sellerAddress: SELLER, priceAmount: "50000", priceAsset: "CCD", maxTimeoutSeconds: 120,
   engineTimeoutMs: 90_000, facilitatorTimeoutMs: 90_000,
   databaseUrl: "", agentCardPath: "", agentTokenAddress: "ccd:test/cis-2:abc", agentId: "42", badgeCheckUrl: "https://badge.test",
+  demoBuyerAddress: "", adminToken: "admin-secret",
 };
+const ADMIN = { authorization: "Bearer admin-secret" };
 
 const badgeCalls: string[] = [];
 const badgeFetch = (async (url: string) => {
@@ -187,14 +189,17 @@ describe("audit log", () => {
     const free = tampered.findIndex((r) => r.record_json.includes('"not_charged"'));
     expect(free).toBeGreaterThan(0);
     tampered[free].record_json = tampered[free].record_json.replace("not_charged", "settled");
-    expect(verifyChain(tampered)).toEqual({ ok: false, brokenAt: tampered[free].seq });
+    expect(verifyChain(tampered)).toMatchObject({ ok: false, brokenAt: tampered[free].seq });
   });
 
-  it("serves records publicly", async () => {
+  it("serves every record's public half, enough to verify the chain", async () => {
     const [first] = await audit.list(0, 1);
     const r = await fetch(`${base}/audit/${first.id}`);
-    expect((await r.json()).record_hash).toBe(first.record_hash);
+    const view = await r.json();
+    expect(view).toMatchObject({ seq: first.seq, record_hash: first.record_hash, prev_hash: first.prev_hash, visibility: "public" });
     expect((await fetch(`${base}/audit/00000000-0000-0000-0000-000000000000`)).status).toBe(404);
+    const all = await (await fetch(`${base}/audit?after=0&limit=500`)).json();
+    expect(verifyChain(all)).toMatchObject({ ok: true, hashed: all.length, linkedOnly: 0, opened: 0 });
   });
 });
 
@@ -215,8 +220,8 @@ describe("billing rule", () => {
 });
 
 describe("dashboard", () => {
-  const dashboard = async () => {
-    const r = await fetch(`${base}/dashboard`);
+  const dashboard = async (headers: Record<string, string> = ADMIN) => {
+    const r = await fetch(`${base}/dashboard`, { headers });
     return { r, html: await r.text() };
   };
   const rowsOf = (html: string) => html.split("<tbody>")[1]?.split("</tbody>")[0]?.match(/<tr>[\s\S]*?<\/tr>/g) ?? [];
@@ -246,14 +251,19 @@ describe("dashboard", () => {
     expect(rows).toHaveLength(20);
     const latest = (await audit.latest(20))!;
     expect(latest[0].record.request.question).toContain("newest");
-    // newest first, each with its audit hash linked to the record
-    latest.forEach((rec, i) => expect(rows[i]).toContain(`href="http://gateway.test/audit/${rec.id}" title="${rec.record_hash}"`));
+    // newest first, each with its sequence linked to the record, its record hash and its previous hash
+    latest.forEach((rec, i) => {
+      expect(rows[i]).toContain(`href="http://gateway.test/audit/${rec.id}">#${rec.seq}<`);
+      expect(rows[i]).toContain(`title="${rec.record_hash}"`);
+      expect(rows[i]).toContain(`title="${rec.prev_hash}"`);
+    });
+    expect(rows[0]).toContain("operator view");
     // the user's question is escaped, never markup
     expect(html).not.toContain("<script>");
     expect(rows[0]).toContain("newest &lt;script&gt;alert(1)&lt;/script&gt;");
     // charged: verdict, charge, verifier version and the settlement on CCDExplorer
     const tx = latest[0].record.payment.transaction!;
-    expect(rows[0]).toMatch(/Verified answer[\s\S]*Charged 0.05 CCD[\s\S]*quote-and-figure\/1/);
+    expect(rows[0]).toMatch(/Verified answer[\s\S]*Charged 0.05 CCD/);
     expect(rows[0]).toContain(`href="https://ccdexplorer.io/testnet/transaction/${tx}"`);
     expect(rows[0]).toMatch(/\d{4}-\d\d-\d\d \d\d:\d\d:\d\d UTC/);
     // the evidence: answer, quote, document and page, a link to the official source at that page, and what was verified
@@ -264,6 +274,21 @@ describe("dashboard", () => {
     // free: no transaction
     expect(rows[1]).toMatch(/Not in the documents[\s\S]*>Free<[\s\S]*none/);
     expect(rows[1]).not.toContain("ccdexplorer.io");
+  });
+
+  it("shows the public only sequence, time, verdict, charge, transaction and hashes", async () => {
+    const { html } = await dashboard({});
+    const rows = rowsOf(html);
+    const latest = (await audit.latest(20))!;
+    expect(html).not.toContain("newest &lt;script&gt;");
+    expect(html).not.toContain("Net income was");
+    expect(html).not.toContain(BUYER);
+    expect(rows[0]).toContain(">private<");
+    expect(rows[0]).toMatch(/Verified answer[\s\S]*>Charged<[\s\S]*ccdexplorer\.io\/testnet\/transaction\//);
+    expect(rows[0]).toContain(`title="${latest[0].record_hash}"`);
+    expect(rows[0]).toContain(`title="${latest[0].prev_hash}"`);
+    // a wrong admin token is just the public
+    expect((await dashboard({ authorization: "Bearer nope" })).html).not.toContain("newest &lt;script&gt;");
   });
 
   it("is linked from the service index", async () => {
@@ -315,7 +340,10 @@ describe("dashboard parts", () => {
     const html = renderDashboard({
       publicUrl: "http://g", network: NETWORK, agentId: "1", tokenAddress: "Tok", sellerAddress: SELLER, price: { amount: "50000", asset: "CCD" },
       badge: { state: "valid", checkUrl: null, issues: [], checkedAt: "2026-12-06T00:00:00.000Z" }, head: null,
-      records: [{ seq: 1, id: "r1", record: record as never, record_json: "", prev_hash: "0", record_hash: "f".repeat(64) }],
+      records: [{
+        seq: 1, id: "r1", record: record as never, record_json: "", prev_hash: "0", record_hash: "f".repeat(64), visibility: "operator",
+        public: { v: 1, id: "r1", finished_at: record.finished_at, verdict: "answered", billable: true, settlement_status: "settled", transaction: "t" },
+      }],
     });
     expect(html).not.toContain("evil.test");
     expect(html).toContain("<q>&lt;img src=x&gt;</q>");
@@ -328,5 +356,115 @@ describe("dashboard parts", () => {
     await Promise.all([check(), check()]);
     await check();
     expect(calls).toBe(1);
+  });
+});
+
+describe("private audit", () => {
+  const getJson = async (path: string, headers: Record<string, string> = {}) => (await fetch(`${base}${path}`, { headers })).json();
+
+  it("shows the public no question, answer or payer, but still commits to them", async () => {
+    const body = await (await ask("verified: a private question about net income")).json();
+    const view = await getJson(`/audit/${body.audit_id}`);
+    const text = JSON.stringify(view);
+    expect(text).not.toContain("private question");
+    expect(text).not.toContain(BUYER);
+    expect(text).not.toContain("3.3 billion");
+    expect(text).not.toContain(sha256Hex("verified: a private question about net income")); // an unsalted hash could be guessed
+    expect(view.private_json).toBeUndefined();
+    expect(view.record).toBeUndefined();
+    expect(JSON.parse(view.record_json)).toEqual({
+      v: 2, id: body.audit_id, finished_at: view.public.finished_at, verdict: "answered", billable: true, settlement_status: "settled",
+      transaction: expect.any(String), private_commitment: expect.stringMatching(/^[0-9a-f]{64}$/),
+    });
+    expect(Object.keys(view.public).sort()).toEqual(["billable", "finished_at", "id", "settlement_status", "transaction", "v", "verdict"]);
+  });
+
+  it("opens a record to its payer with the receipt token from the paid response, and to no one else", async () => {
+    const body = await (await ask("verified: mine alone")).json();
+    const other = await (await ask("missing one, someone else's")).json();
+    expect(body.receipt_token).toMatch(/^[A-Za-z0-9_-]{43}$/);
+    const mine = await getJson(`/audit/${body.audit_id}`, { "x-va-receipt": body.receipt_token });
+    expect(mine.visibility).toBe("payer");
+    expect(mine.record.request.question).toBe("verified: mine alone");
+    expect(mine.record.payment.payer).toBe(BUYER);
+    // the payer checks its own record: the chain hash and the commitment to the private part
+    expect(sha256Hex(mine.prev_hash + mine.record_json)).toBe(mine.record_hash);
+    expect(sha256Hex(mine.private_json)).toBe(JSON.parse(mine.record_json).private_commitment);
+    expect(JSON.parse(mine.private_json)).toMatchObject({ salt: expect.stringMatching(/^[0-9a-f]{64}$/), record: { id: body.audit_id } });
+    expect(verifyChain([mine], mine.prev_hash)).toMatchObject({ ok: true, opened: 1 });
+    // another record's receipt, a made-up one, or a receipt on the list: public view only
+    expect((await getJson(`/audit/${body.audit_id}`, { "x-va-receipt": other.receipt_token })).visibility).toBe("public");
+    expect((await getJson(`/audit/${body.audit_id}`, { "x-va-receipt": "made-up" })).record).toBeUndefined();
+    const list = await getJson("/audit?after=0&limit=500", { "x-va-receipt": body.receipt_token });
+    expect(list.every((v: { visibility: string }) => v.visibility === "public")).toBe(true);
+  });
+
+  it("opens every record to the operator with ADMIN_TOKEN", async () => {
+    const all = await getJson("/audit?after=0&limit=500", ADMIN);
+    expect(all.every((v: { visibility: string; record?: unknown }) => v.visibility === "operator" && v.record)).toBe(true);
+    expect(verifyChain(all)).toMatchObject({ ok: true, opened: all.length });
+  });
+
+  it("detects a private part that does not match its commitment", async () => {
+    const all = await getJson("/audit?after=0&limit=500", ADMIN);
+    all[1].private_json = all[1].private_json.replace("BUYER", "X").replace(BUYER, "someone else");
+    expect(verifyChain(all)).toMatchObject({ ok: false, brokenAt: all[1].seq });
+  });
+
+  it("gives a receipt with an engine failure too, so the payer can see its free record", async () => {
+    const body = await (await ask("this question breaks the engine again")).json();
+    const mine = await getJson(`/audit/${body.audit_id}`, { "x-va-receipt": body.receipt_token });
+    expect(mine).toMatchObject({ visibility: "payer", public: { verdict: "engine_error" } });
+  });
+});
+
+describe("private audit: demo buyer and records written before it", () => {
+  const DEMO = "4demoBuyer11111111111111111111111111111111111111111";
+  const legacyRecord = (payer: string, question: string) => ({
+    v: 1, id: `00000000-0000-4000-8000-00000000000${payer === DEMO ? 1 : 2}`, started_at: "2026-12-06T00:00:00.000Z", finished_at: "2026-12-06T00:00:01.000Z",
+    agent: { name: "VerifiedAnswers", network: NETWORK, token_address: null, agent_id: null, endpoint: "http://g/ask" },
+    request: { question, question_sha256: sha256Hex(question), document_ids: null },
+    result: {
+      status: "answered", billable: true, billing_reason: "", answer: "A", answer_sha256: null, reason: null, citations: [], rejected_citations: 0,
+      documents_checked: [], passages_retrieved: [], model: null, verifier_version: null, engine_release: null, engine_question_id: null, engine_latency_ms: null,
+    },
+    payment: { scheme: "exact", network: NETWORK, asset: "CCD", amount: "50000", pay_to: SELLER, payer, settlement_status: "settled", transaction: "legacytx", error: null },
+  });
+  let demoServer: Server;
+  let demoBase: string;
+  const store = new MemoryAuditStore();
+
+  beforeAll(async () => {
+    store.appendRaw({ id: legacyRecord(DEMO, "").id, record_json: canonicalJson(legacyRecord(DEMO, "a v1 demo question")), private_json: null, receipt_sha256: null });
+    store.appendRaw({ id: legacyRecord("4other", "").id, record_json: canonicalJson(legacyRecord("4other", "a v1 private question")), private_json: null, receipt_sha256: null });
+    const app = createApp({ config: { ...config, demoBuyerAddress: DEMO }, facilitator, audit: store, engineFetch, agentCard: CARD, badgeFetch });
+    demoServer = await new Promise<Server>((resolve) => { const s = app.listen(0, () => resolve(s)); });
+    demoBase = `http://127.0.0.1:${(demoServer.address() as AddressInfo).port}`;
+    await store.append({ ...legacyRecord(DEMO, "a v2 demo question"), v: 2, id: "00000000-0000-4000-8000-000000000003" } as never);
+    await store.append({ ...legacyRecord("4other", "a v2 private question"), v: 2, id: "00000000-0000-4000-8000-000000000004" } as never);
+  });
+  afterAll(() => new Promise<void>((resolve) => demoServer.close(() => resolve())));
+
+  it("shows the demo buyer's records in full, as public demo data, and keeps everyone else's private", async () => {
+    const all = await (await fetch(`${demoBase}/audit?after=0&limit=500`)).json();
+    expect(all.map((v: { visibility: string }) => v.visibility)).toEqual(["demo", "public", "demo", "public"]);
+    const text = JSON.stringify(all);
+    expect(text).toContain("a v1 demo question");
+    expect(text).toContain("a v2 demo question");
+    expect(text).not.toContain("private question");
+    expect(text).not.toContain("4other");
+    // a v1 record hashed its question, so a redacted one keeps its hashes and public fields but not record_json
+    expect(all[1]).toMatchObject({ record_json: null, public: { v: 1, verdict: "answered", settlement_status: "settled", transaction: "legacytx" } });
+    // anyone can still verify the whole chain; demo commitments are opened, the redacted v1 record only links
+    expect(verifyChain(all)).toMatchObject({ ok: true, hashed: 3, linkedOnly: 1, opened: 1 });
+    const html = await (await fetch(`${demoBase}/dashboard`)).text();
+    expect(html).toContain("a v2 demo question");
+    expect(html).toContain("demo buyer: public demo data");
+    expect(html).not.toContain("private question");
+  });
+
+  it("lets the operator verify every hash, v1 included", async () => {
+    const all = await (await fetch(`${demoBase}/audit?after=0&limit=500`, { headers: ADMIN })).json();
+    expect(verifyChain(all)).toMatchObject({ ok: true, hashed: 4, linkedOnly: 0, opened: 2 });
   });
 });

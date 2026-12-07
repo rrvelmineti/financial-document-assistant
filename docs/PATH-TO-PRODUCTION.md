@@ -68,9 +68,12 @@ no number.
 - Anchor the chain head on chain at regular intervals (CIS-8004 `setMetadata` on the agent), so anyone can prove the
   log was not rewritten. Until then the log is hash-chained but not tamper-evident to outsiders: the operator controls
   the table and could rewrite the whole chain and its head.
-- **Privacy.** Today the public `/audit` endpoint shows every record in full, including each buyer's questions and
-  payer address. In production the public view shows only hashes (record hash, previous hash, sequence number), and
-  full records are visible only to the payer who made the request and to the operator.
+- **Privacy (done).** The public sees only each record's sequence number, time, verdict, charge, transaction,
+  record hash and previous hash. The hashed record commits to a salted private part (question, answer, citations,
+  payer), so the whole chain is still publicly verifiable. Full records go to the payer, which opens its own with
+  the receipt token from its paid response, and to the operator (`ADMIN_TOKEN`). The demo buyer's records
+  (`DEMO_BUYER_ADDRESS`) are public demo data. On mainnet, leave `DEMO_BUYER_ADDRESS` empty. A charged answer's
+  transfer still shows the payer's account on chain; hiding that needs a shielded or batched payment.
 - Give each customer an export of its own records.
 
 ## 8. Hosting
@@ -99,7 +102,6 @@ with the evidence from the pilot.
 ## 11. What is still missing
 
 - Mainnet registration and a stablecoin price above the settlement fee.
-- Private audit records: the public `/audit` endpoint still shows questions and payer addresses.
 - On-chain anchoring of the audit chain head.
 - Customer document upload through the paid route, and isolation between customers.
 - Answers that need a calculation. The verifier withholds any figure that is not on the page.
