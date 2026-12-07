@@ -1,5 +1,26 @@
 # Changelog
 
+## 2026-12-07 (evening)
+
+**Gateway**
+- Prove page at `/prove`: make a Concordium zero-knowledge identity proof, as seller or buyer, with the Concordium Wallet for Web. It is checked with Concordium's hosted testnet verifier, and it shows that an adult with a verified identity stands behind the account without revealing who.
+- The seller's proof is served at `/.well-known/concordium-proof.json`. It is bound to the gateway's address, network and payTo account.
+- Buyer proofs are required on the live gateway. Each paid request's 402 asks for the buyer's proof, which must be bound to the paying account. The gateway checks it before any verify or settle. A missing proof is refused with `buyer_proof_required` and a bad one with `buyer_proof_invalid`, so nothing is charged. This works over `/ask`, the MCP tool and `/try`.
+- Every audit record says whether the buyer's proof was verified, missing or invalid, without storing who the buyer is. `audit:verify` counts the proofs and fails if a refused request was ever charged. The dashboard labels the refusals.
+- The gateway accepts headers up to 64 KB, so a proof fits in the payment header.
+- Proofs ask for the adult fact by default. A valid ID document can be added as a second fact.
+
+**Buyer**
+- Before signing, the buyer checks the seller's zero-knowledge proof: it must be bound to the seller it found, and Concordium's verifier must accept it. A seller with no valid proof is refused.
+- The demo buyer's adult-only proof is committed. The buyer attaches it whenever a seller asks, and the demo narrates both identity steps.
+- Negative test d): paying without a proof is refused by the gateway with `buyer_proof_required`, and the balance does not change.
+- On testnet with the requirement live: 4 verified answers were charged and 1 not-found answer was free, each with `buyer_proof: verified`. MCP and `/try` were charged the same way. `audit:verify` reports the chain intact, with no refused request charged.
+
+**Docs**
+- The README, the hackathon write-up and the architecture describe zero-knowledge identity proofs checked per request, both ways, and their limits. The testnet setup guide covers making proofs on `/prove`, requiring buyer proofs, and troubleshooting.
+
+<!-- up to: 40c188d -->
+
 ## 2026-12-07 (later)
 
 **Gateway**
