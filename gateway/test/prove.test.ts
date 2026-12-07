@@ -7,7 +7,7 @@ import { createApp } from "../src/app.js";
 import { MemoryAuditStore } from "../src/audit.js";
 import { loadConfig } from "../src/config.js";
 import { sellerChallenge } from "../src/identity.js";
-import { PROVE_JS } from "../src/prove.js";
+import { PROVE_CSP, PROVE_JS } from "../src/prove.js";
 import { ACCOUNT, buyerProof, fakeVerifier, NETWORK, ORIGIN, OTHER_ACCOUNT, sellerProof, TODAY } from "./fixtures/identity/synthetic.js";
 
 const config = loadConfig({ ENGINE_URL: "http://engine.test", FACILITATOR_URL: "http://fac.test", SELLER_ADDRESS: ACCOUNT, PUBLIC_URL: `${ORIGIN}/`, NETWORK, CONCORDIUM_VERIFIER_URL: "https://verifier.test/v0/verify" });
@@ -37,6 +37,31 @@ describe("GET /prove", () => {
     expect(html).toContain(ACCOUNT);
     expect(html).toContain('<script src="/prove/helpers.js">');
     expect(html).not.toMatch(/<script>(?!<)/); // no inline script
+  });
+
+  it("lets the wallet compile WebAssembly on /prove only: 'wasm-unsafe-eval', never 'unsafe-eval'", async () => {
+    const csp = (await fetch(`${base}/prove`)).headers.get("content-security-policy") ?? "";
+    expect(csp).toBe(PROVE_CSP);
+    const scriptSrc = csp.split(";").map((d) => d.trim()).find((d) => d.startsWith("script-src "));
+    expect(scriptSrc).toBe("script-src 'self' 'wasm-unsafe-eval'");
+    expect(csp).toContain("'wasm-unsafe-eval'");
+    expect(csp).not.toMatch(/(^|\s)'unsafe-eval'/);
+    expect(csp).toContain("default-src 'none'");
+    expect(csp).toContain("connect-src 'self'");
+  });
+
+  it("leaves every other route's CSP unchanged", async () => {
+    const cspOf = async (path: string) => (await fetch(`${base}${path}`)).headers.get("content-security-policy");
+    expect(await cspOf("/try")).toBe("default-src 'none'; script-src 'self'; connect-src 'self'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'");
+    expect(await cspOf("/dashboard")).toBe("default-src 'none'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'");
+    for (const path of ["/", "/health", "/prove.js", "/prove/helpers.js", "/prove/request?role=seller", "/try.js"]) expect(await cspOf(path), path).toBeNull();
+  });
+
+  it("waits up to 5 seconds for the wallet and offers Retry detection", async () => {
+    const html = await (await fetch(`${base}/prove`)).text();
+    expect(html).toContain('<button type="button" id="redetect" class="alt" hidden>Retry detection</button>');
+    expect(PROVE_JS).toContain("detectConcordiumProvider(5000)");
+    expect(PROVE_JS).toContain('$("redetect").addEventListener("click", detect)');
   });
 
   it("serves Concordium's official wallet helper and the page script", async () => {
