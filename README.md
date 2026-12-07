@@ -184,8 +184,8 @@ back `unverified` and free, the signed transfer is never submitted, and the audi
 `fault_injection: true`. A fault-injected request is never charged, whatever the engine returns.
 
 **Try it in the browser:** [`/try`](https://verifiedanswers-gateway.onrender.com/try) runs the same buyer code as
-`npm run demo` on the server, paying from the public demo account: pick one of the five demo questions (or type
-your own, up to 200 characters) and watch it find agent 1843, match the Agent Card hash to the chain, check the badge,
+`npm run demo` on the server, paying from the public demo account: pick one of the five demo questions or the Deposit Insurance Fund
+question (or type your own, up to 200 characters) and watch it find agent 1843, match the Agent Card hash to the chain, check the badge,
 check the seller's identity proof, get the 402, attach the demo buyer's proof, sign, and come back verified and charged (with the CCDExplorer link) or free. The run goes through the
 public `POST /ask` and the facilitator like any other buyer. It is capped at 20 runs an hour, one at a time.
 

@@ -14,6 +14,16 @@ asks them in this order.
 
 A full run costs the buyer 0.20 CCD. Fees are sponsored, so that is the only cost.
 
+## Extra question on /try
+
+The [`/try`](https://verifiedanswers-gateway.onrender.com/try) page shows the five questions above and this one as
+buttons. `npm run demo`, `buyer/src/questions.ts` and the video script keep the five. It shows the verifier's date
+rule (see [below](#deposit-insurance-fund-net-income-2024-verified-since-quote-and-figure3-3-of-3)).
+
+| # | Question | Expected verdict | Charged | Source |
+| --- | --- | --- | --- | --- |
+| 6 | What was the Deposit Insurance Fund's net income for 2024? | `answered` | 0.05 CCD | FDIC 2024 financial section, p.3 |
+
 ## How they were checked
 
 On 7 December 2026, after verifier `quote-and-figure/3` was deployed (engine release
@@ -127,7 +137,7 @@ columns and the question.
 | 3 | [#64](https://verifiedanswers-gateway.onrender.com/audit/5ea44016-ae8d-4b5a-a65f-30a9df761b45) | `answered` | [`773b986c…3b3777a0`](https://ccdexplorer.io/testnet/transaction/773b986c66bd723f7452c87da217f4d99dc8043b49e1ca3b52849f6e3b3777a0) |
 
 It stays out of the five demo questions so the demo list (and `buyer/src/questions.ts`) does not change before
-recording. It is a good extra question to show the date rule.
+recording. It is the sixth button on `/try`, to show the date rule.
 
 ## Not picked
 

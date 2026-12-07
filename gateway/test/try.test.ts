@@ -27,6 +27,8 @@ const FEE_PAYER = "4nkWEqH5534jL4LkSQAuL6zZdZugaU171DXqVvWB7uHbecuYS6";
 const BUYER = "3kBx2h5Y2veb4hZgAJWPrr8RyQESKm5TjzF3ti1QQ4VSYLwK1G";
 const BUYER_DIR = resolve(__dirname, "../../buyer");
 const DOC = resolve(__dirname, "../../docs/DEMO-QUESTIONS.md");
+/** On /try only: npm run demo and buyer/src/questions.ts keep the five. */
+const TRY_EXTRA = "What was the Deposit Insurance Fund's net income for 2024?";
 /** A throwaway key made for this test run only: not an account anyone holds. */
 const KEY = randomBytes(32).toString("hex");
 
@@ -209,36 +211,41 @@ describe("Try it: the key stays out of reach", () => {
 });
 
 describe("Try it: the demo questions", () => {
-  it("come from docs/DEMO-QUESTIONS.md: four verified and charged, one not found and free", () => {
+  it("come from docs/DEMO-QUESTIONS.md: the demo's five (four charged, one free), then the /try-only Deposit Insurance Fund question", () => {
     const qs = loadDemoQuestions(DOC);
-    expect(qs).toHaveLength(5);
+    expect(qs).toHaveLength(6);
     expect(qs[0].question).toBe("What was the U.S. government's budget deficit for fiscal year 2025?");
-    expect(qs.map((q) => q.expected)).toEqual(["answered", "answered", "answered", "answered", "not_found"]);
+    expect(qs.map((q) => q.expected)).toEqual(["answered", "answered", "answered", "answered", "not_found", "answered"]);
+    expect(qs[5]).toEqual({ question: TRY_EXTRA, expected: "answered", charged: "0.05 CCD" });
     expect(parseDemoQuestions("| # | Question |\n| --- | --- |")).toEqual([]);
     // A run log elsewhere in the file has rows of the same shape; only the questions table counts.
     const withLog = "| # | Question | Expected verdict | Charged | Source |\n| --- | --- | --- | --- | --- |\n" +
       "| 1 | What was net income? | `answered` | 0.05 CCD | p.3 |\n\n### 1. Net income\n\n| Run | Audit | Verdict | Settlement |\n" +
       "| --- | --- | --- | --- |\n| 1 | [#52](https://x/audit/1) | `answered` | [tx](https://x) |";
     expect(parseDemoQuestions(withLog).map((q) => q.question)).toEqual(["What was net income?"]);
+    // A second questions table (the /try-only extras) counts too, after the first one.
+    const extra = withLog + "\n\n## Extra\n\n| # | Question | Expected verdict | Charged | Source |\n| --- | --- | --- | --- | --- |\n" +
+      "| 2 | What was the deficit? | `answered` | 0.05 CCD | p.9 |\n";
+    expect(parseDemoQuestions(extra).map((q) => q.question)).toEqual(["What was net income?", "What was the deficit?"]);
   });
 
   it("are buttons on the page, which links back to the dashboard", async () => {
     const { base } = await gateway({ tryConfig: tryEnv(), runner: quickRunner, balance: rich, scriptExists: () => true });
     const page = await (await fetch(`${base}/try`)).text();
-    expect(page.match(/<button type="button" class="q"/g)).toHaveLength(5);
+    expect(page.match(/<button type="button" class="q"/g)).toHaveLength(6);
     expect(page).toContain(`data-q="What was Apple&#39;s total revenue in fiscal year 2025?"`);
     expect(page).toContain('maxlength="200"');
     expect(page).toContain(`href="${base}/dashboard"`);
     expect(page).toContain('<script src="/try.js" defer></script>');
   });
 
-  it("match the buyer's question list exactly, as parsed and as every button sends them", async () => {
-    expect(loadDemoQuestions(DOC).map((q) => q.question)).toEqual([...DEMO_QUESTIONS]);
+  it("are the buyer's demo list exactly, then the /try-only extra, as parsed and as every button sends them", async () => {
+    expect(loadDemoQuestions(DOC).map((q) => q.question)).toEqual([...DEMO_QUESTIONS, TRY_EXTRA]);
     const { base } = await gateway({ tryConfig: tryEnv(), runner: quickRunner, balance: rich, scriptExists: () => true });
     const page = await (await fetch(`${base}/try`)).text();
     const unescape = (v: string) => v.replace(/&#39;/g, "'").replace(/&quot;/g, '"').replace(/&lt;/g, "<").replace(/&gt;/g, ">").replace(/&amp;/g, "&");
     const sent = [...page.matchAll(/<button type="button" class="q" data-q="([^"]*)"/g)].map((m) => unescape(m[1]));
-    expect(sent).toEqual([...DEMO_QUESTIONS]);
+    expect(sent).toEqual([...DEMO_QUESTIONS, TRY_EXTRA]);
     for (const q of sent) expect(q).not.toMatch(/["\u201c\u201d`]/);
   });
 

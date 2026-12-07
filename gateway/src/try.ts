@@ -100,8 +100,9 @@ export function cleanQuestion(raw: string): string {
 }
 
 /**
- * The questions table in docs/DEMO-QUESTIONS.md: | # | Question | Expected verdict | Charged | Source |.
- * Only rows of the table under that header count; other tables in the file (run logs) are ignored.
+ * The questions tables in docs/DEMO-QUESTIONS.md: | # | Question | Expected verdict | Charged | Source |.
+ * Every table under that header counts, in file order: the demo's questions first, then any /try-only extras.
+ * Other tables in the file (run logs) are ignored.
  */
 export function parseDemoQuestions(markdown: string): DemoQuestion[] {
   const out: DemoQuestion[] = [];
@@ -109,7 +110,6 @@ export function parseDemoQuestions(markdown: string): DemoQuestion[] {
   for (const line of markdown.split(/\r?\n/)) {
     const cells = line.trim().replace(/^\|/, "").replace(/\|$/, "").split("|").map((c) => c.trim());
     if (!line.trim().startsWith("|")) {
-      if (inTable && out.length) break;
       inTable = false;
       continue;
     }
