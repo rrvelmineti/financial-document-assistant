@@ -88,12 +88,23 @@ export interface DemoQuestion {
   charged: string;
 }
 
+/**
+ * A question as it is asked: whitespace collapsed, and stray wrapping double quotes or backticks (straight or curly) taken
+ * off, so a question copied with its quotes, or a cell written as "…", is the same question.
+ */
+export function cleanQuestion(raw: string): string {
+  return raw.replace(/\s+/g, " ").trim().replace(/^["`\u201c\u201d]+(?=\S)/, "").replace(/(?<=\S)["`\u201c\u201d]+$/, "").trim();
+}
+
 /** The questions table in docs/DEMO-QUESTIONS.md: | # | Question | Expected verdict | Charged | Source |. */
 export function parseDemoQuestions(markdown: string): DemoQuestion[] {
   const out: DemoQuestion[] = [];
   for (const line of markdown.split(/\r?\n/)) {
-    const m = /^\|\s*\d+\s*\|\s*(.+?)\s*\|\s*`([a-z_]+)`\s*\|\s*([^|]+?)\s*\|/.exec(line);
-    if (m) out.push({ question: m[1], expected: m[2], charged: m[3] });
+    const cells = line.trim().replace(/^\|/, "").replace(/\|$/, "").split("|").map((c) => c.trim());
+    if (cells.length < 4 || !/^\d+$/.test(cells[0])) continue;
+    const expected = /^`([a-z_]+)`$/.exec(cells[2]);
+    const question = cleanQuestion(cells[1]);
+    if (expected && question) out.push({ question, expected: expected[1], charged: cells[3] });
   }
   return out;
 }
@@ -336,7 +347,7 @@ export function tryRouter(deps: TryDeps) {
   router.post("/try/run", async (req: Request, res: Response) => {
     if (!req.is("application/json")) return void res.status(415).json({ error: "Send the question as JSON: {\"question\": \"...\"}." });
     const raw = (req.body ?? {}).question;
-    const question = typeof raw === "string" ? raw.replace(/\s+/g, " ").trim() : "";
+    const question = typeof raw === "string" ? cleanQuestion(raw) : "";
     if (question.length < TRY_QUESTION_MIN || question.length > TRY_QUESTION_MAX)
       return void res.status(400).json({ error: `The question must be ${TRY_QUESTION_MIN} to ${TRY_QUESTION_MAX} characters.` });
     const s = await state();

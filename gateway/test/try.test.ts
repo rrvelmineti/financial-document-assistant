@@ -17,7 +17,8 @@ import { CONCORDIUM_TESTNET_CAIP2 } from "@x402/concordium";
 import { createApp } from "../src/app.js";
 import { MemoryAuditStore, verifyChain } from "../src/audit.js";
 import { type Config, DEFAULT_TRUSTED_REGISTRY, parseRegistry } from "../src/config.js";
-import { loadDemoQuestions, loadTryConfig, parseDemoQuestions, redact, RunGate, type Runner, runnerScript, type TryConfig } from "../src/try.js";
+import { cleanQuestion, loadDemoQuestions, loadTryConfig, parseDemoQuestions, redact, RunGate, type Runner, runnerScript, type TryConfig } from "../src/try.js";
+import { DEMO_QUESTIONS } from "../../buyer/src/questions.js";
 
 const NETWORK = CONCORDIUM_TESTNET_CAIP2;
 const SELLER = "3whdieGHx43KKRwQYbC5pAUdmWZ61B7yreNRU9i36MtdCvajR8";
@@ -220,6 +221,39 @@ describe("Try it: the demo questions", () => {
     expect(page).toContain('maxlength="200"');
     expect(page).toContain(`href="${base}/dashboard"`);
     expect(page).toContain('<script src="/try.js" defer></script>');
+  });
+
+  it("match the buyer's question list exactly, as parsed and as every button sends them", async () => {
+    expect(loadDemoQuestions(DOC).map((q) => q.question)).toEqual([...DEMO_QUESTIONS]);
+    const { base } = await gateway({ tryConfig: tryEnv(), runner: quickRunner, balance: rich, scriptExists: () => true });
+    const page = await (await fetch(`${base}/try`)).text();
+    const unescape = (v: string) => v.replace(/&#39;/g, "'").replace(/&quot;/g, '"').replace(/&lt;/g, "<").replace(/&gt;/g, ">").replace(/&amp;/g, "&");
+    const sent = [...page.matchAll(/<button type="button" class="q" data-q="([^"]*)"/g)].map((m) => unescape(m[1]));
+    expect(sent).toEqual([...DEMO_QUESTIONS]);
+    for (const q of sent) expect(q).not.toMatch(/["\u201c\u201d`]/);
+  });
+
+  it("parse a table whose question cell carries stray quotes to the plain question", () => {
+    const table = [
+      "| # | Question | Expected verdict | Charged | Source |",
+      "| --- | --- | --- | --- | --- |",
+      `| 5 | What was Apple's total revenue in fiscal year 2025?" | \`not_found\` | free | not in the documents |`,
+      `| 6 | \u201cWhat was Apple's total revenue in fiscal year 2025?\u201d | \`not_found\` | free | x |`,
+    ].join("\n");
+    expect(parseDemoQuestions(table).map((q) => q.question)).toEqual([
+      "What was Apple's total revenue in fiscal year 2025?",
+      "What was Apple's total revenue in fiscal year 2025?",
+    ]);
+    expect(cleanQuestion("  What were  investors' gains?  ")).toBe("What were investors' gains?");
+  });
+
+  it("reach the buyer without a stray quote, even when one is pasted", async () => {
+    const seen: string[] = [];
+    const recording: Runner = (q, onEvent) => (seen.push(q), quickRunner(q, onEvent));
+    const { base } = await gateway({ tryConfig: tryEnv(), runner: recording, balance: rich, scriptExists: () => true });
+    const { events } = await run(base, `What was Apple's total revenue in fiscal year 2025?"`);
+    expect(seen).toEqual(["What was Apple's total revenue in fiscal year 2025?"]);
+    expect(events.find((e) => e.type === "start")?.question).toBe("What was Apple's total revenue in fiscal year 2025?");
   });
 
   it("is linked from the dashboard and the service index", async () => {
