@@ -92,6 +92,10 @@ If gRPC to the node on port 20000 is blocked (for example in a cloud session beh
    export AGENT_ID=<id> AGENT_TOKEN_ADDRESS=<token address>
    ```
 
+   `AGENT_TOKEN_ADDRESS` is the short badge token as `register` prints it (for this agent `JyP9UrFVDuoLXrDcfXPYK`),
+   not the long `ccd:<genesis>/cis-2:<token>` form: `npm run check-badge` passes it to the registry's `check_badge`,
+   which rejects the long form. Use the short token on the gateway in Render too.
+
 2. **Build the Agent Card.**
 
    ```bash
@@ -122,7 +126,8 @@ If gRPC to the node on port 20000 is blocked (for example in a cloud session beh
    npm run check-badge
    ```
 
-   It should print `badge_valid: true`. The public check is `https://agent-registry-mcp.concordium.com/v1/check-badge/<AGENT_TOKEN_ADDRESS>?network=testnet`.
+   It should print `badge_valid: true` (with `AGENT_TOKEN_ADDRESS` set to the short token, see step 1). The public check
+   is `https://agent-registry-mcp.concordium.com/v1/check-badge/<AGENT_TOKEN_ADDRESS>?network=testnet`.
 
 If you later change `PUBLIC_URL`, the price or the card text, repeat steps 2 to 5. Any change to the card changes its hash.
 
