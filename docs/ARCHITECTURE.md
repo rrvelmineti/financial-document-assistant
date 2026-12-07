@@ -99,7 +99,8 @@ lowercases. This tolerates PDF extraction artefacts like "de creased" and "b ill
 
 There are two rule sets, chosen with `VERIFY_MODE`:
 
-- **`strict`** is the default, and the rule set paid answers are judged by. Its verifier version is `quote-and-figure/2`.
+- **`strict`** is the default, and the rule set paid answers are judged by. Its verifier version is `quote-and-figure/3`
+  (`/2` was the same without the date rule in 7 below).
 - **`lenient`** is the earlier behaviour (`quote-and-figure/1`). Every API response names the version that judged it.
 
 Applied in order:
@@ -124,7 +125,13 @@ Applied in order:
      The only other numbers allowed are:
      - years and units in the page `context` of a cited passage (for example "2024" from
        "(Dollars in Thousands); columns: 2024 2023");
-     - **years** (19xx/20xx) named in the question.
+     - **years** (19xx/20xx) named in the question;
+     - **the day of a date** (`/3`): in "December 31, 2024", "Dec. 31st" or "31 December", the day is allowed
+       when that month and day are written together on a **cited page** (any order, ignoring spacing and case),
+       for example in the header "For the Years Ended December 31". The page is read whole with
+       `Store.page_text(document_id, page)`, not just the retrieved passage. Only the day is excused: the year
+       still needs the usual support, a day the cited pages don't show ("December 30") is withheld, and every
+       other figure on the page still needs a quote. "May 3,500" is not read as a date.
    - **Lenient:** every number of two or more digits must appear in the whole text of the cited passages or in the question.
    - Otherwise the result is `unverified`, and the reason lists the figures. Calculated, rounded or converted
      figures are withheld by design.

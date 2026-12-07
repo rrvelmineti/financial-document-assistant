@@ -195,6 +195,15 @@ class Store:
                 break
         return out
 
+    def page_text(self, document_id, page):
+        """The full text of one page, from its stored passages in order (overlaps between passages repeat,
+        which does not matter for looking things up). Empty when the page is unknown."""
+        with self.engine.connect() as conn:
+            rows = conn.execute(select(chunks.c.text).where(chunks.c.document_id == document_id,
+                                                            chunks.c.page == page)
+                                .order_by(chunks.c.ordinal, chunks.c.id)).all()
+        return "\n".join(r.text for r in rows)
+
     def log_question(self, question, result, latency_ms):
         """Log one question and its outcome. Returns the question's id."""
         with self.engine.begin() as conn:

@@ -76,7 +76,7 @@ card.capabilities.extensions.push(
     description: "Pay on verify: the x402 payment is settled only when the answer passes the quote-and-figure verifier.",
     required: false,
     params: {
-      verifier: "quote-and-figure/2",
+      verifier: "quote-and-figure/3",
       billable: "status == answered and no citation rejected",
       free: ["unverified (withheld)", "not_found", "no_ai", "error"],
       price: { amount: priceAmount, asset: priceAsset, decimals: 6 },

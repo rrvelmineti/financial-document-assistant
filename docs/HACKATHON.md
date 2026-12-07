@@ -15,8 +15,9 @@ An agent that buys answers from another agent cannot tell a correct figure from 
 1. The engine retrieves passages from public US federal financial reports and asks Gemini for an answer with exact quotes.
 2. A deterministic verifier checks three things:
    - every quote appears word for word in the page it cites
-   - every figure in the answer appears in a cited quote (strict mode, verifier `quote-and-figure/2`). The only
-     other numbers allowed are years and units stated on the cited page and years named in the question.
+   - every figure in the answer appears in a cited quote (strict mode, verifier `quote-and-figure/3`). The only
+     other numbers allowed are years and units stated on the cited page, years named in the question, and the
+     day of a date that the cited page writes out (such as "December 31" in a statement's header).
    - every citation checks out: one bad citation withholds the whole answer
 3. The outcome decides the price:
    - **Verified:** the buyer pays 0.05 CCD.

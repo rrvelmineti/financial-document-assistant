@@ -512,6 +512,104 @@ class StrictVerifierTests(unittest.TestCase):
             load_settings({"VERIFY_MODE": "loose"})
 
 
+# Audit #14 (6 Dec): the FDIC Statement of Income. The day "31" is in the page header, not in the quoted row.
+DIF_PAGE = ("Federal Deposit Insurance Corporation\nDeposit Insurance Fund Statement of Income and Fund Balance\n"
+            "For the Years Ended December 31\n(Dollars in Thousands)\nREVENUE\n"
+            "Assessments (Note 12) $ 11,643,463 $ 33,188,017\nNet Income (Loss) 15,259,556 (9,378,885)")
+DIF_ROW = passage("Total Expenses and Losses 429,217 45,374,672\nNet Income (Loss) 15,259,556 (9,378,885)",
+                  context="(Dollars in Thousands); columns: 2024 2023")
+DIF_QUESTION = "What was the Deposit Insurance Fund's net income for 2024?"
+DIF_ANSWER = ("For the year ended December 31, 2024, the Deposit Insurance Fund reported a net income of "
+              "$ 15,259,556 thousand.")
+
+
+def dif_page(doc, page):
+    return DIF_PAGE if (doc, page) == (1, 3) else ""
+
+
+class DateRuleTests(unittest.TestCase):
+    """quote-and-figure/3: the day of a date may come from the cited page; nothing else may."""
+
+    def test_audit_14_is_verified_now(self):
+        raw = answer(DIF_ANSWER, "Net Income (Loss) 15,259,556 (9,378,885)")
+        r = verify(raw, [DIF_ROW], "m", DIF_QUESTION, page_text=dif_page)
+        self.assertEqual((r["status"], r["answer"]), ("answered", DIF_ANSWER))
+        self.assertEqual((r["figures_checked"], r["figures_unsupported"]), (3, 0))    # 31, 2024, 15259556
+
+    def test_without_the_page_header_the_day_is_still_withheld(self):
+        r = verify(answer(DIF_ANSWER, "Net Income (Loss) 15,259,556 (9,378,885)"), [DIF_ROW], "m", DIF_QUESTION)
+        self.assertEqual(r["status"], "unverified")
+        self.assertIn("not in the cited quotes: 31.", r["reason"])
+
+    def test_an_invented_figure_is_withheld(self):
+        invented = DIF_ANSWER.replace("15,259,556", "15,259,557")
+        r = verify(answer(invented, "Net Income (Loss) 15,259,556 (9,378,885)"), [DIF_ROW], "m", DIF_QUESTION,
+                   page_text=dif_page)
+        self.assertEqual(r["status"], "unverified")
+        self.assertIn("not in the cited quotes: 15259557.", r["reason"])
+        # A figure that is on the page but not in a quote is still withheld: the page excuses only a date's day.
+        other = verify(answer("Assessments were $ 11,643,463 thousand.", "Net Income (Loss) 15,259,556 (9,378,885)"),
+                       [DIF_ROW], "m", DIF_QUESTION, page_text=dif_page)
+        self.assertEqual(other["status"], "unverified")
+        self.assertIn("11643463", other["reason"])
+
+    def test_an_invented_day_is_withheld(self):
+        for day in ("December 30, 2024", "December 3, 2024", "30 December 2024", "November 31, 2024"):
+            r = verify(answer(DIF_ANSWER.replace("December 31, 2024", day), "Net Income (Loss) 15,259,556 (9,378,885)"),
+                       [DIF_ROW], "m", DIF_QUESTION, page_text=dif_page)
+            self.assertEqual(r["status"], "unverified", day)
+
+    def test_the_year_of_a_date_still_needs_the_usual_support(self):
+        r = verify(answer(DIF_ANSWER.replace("2024", "2022"), "Net Income (Loss) 15,259,556 (9,378,885)"),
+                   [DIF_ROW], "m", "What was the Deposit Insurance Fund's net income?", page_text=dif_page)
+        self.assertEqual(r["status"], "unverified")
+        self.assertIn("2022", r["reason"])
+
+    def test_only_cited_pages_count_and_other_date_forms_match(self):
+        uncited = {**DIF_ROW, "page": 9, "chunk_id": 9}
+        r = verify({"found": True, "answer": DIF_ANSWER,
+                    "citations": [{"passage": "P2", "quote": "Net Income (Loss) 15,259,556 (9,378,885)"}]},
+                   [DIF_ROW, uncited], "m", DIF_QUESTION, page_text=dif_page)          # cites page 9, header is on page 3
+        self.assertEqual(r["status"], "unverified")
+        for page, said in (("as of Septem ber 30, 2025", "At Sept. 30, 2025 assets were $ 15,259,556."),
+                           ("30 September 2025", "On September 30th, 2025, assets were $ 15,259,556.")):
+            r = verify(answer(said, "Net Income (Loss) 15,259,556 (9,378,885)"), [DIF_ROW], "m", "Assets in 2025?",
+                       page_text=lambda d, p, t=page: t)
+            self.assertEqual(r["status"], "answered", said)
+
+    def test_a_number_after_a_month_that_is_not_a_date_is_checked(self):
+        members = passage("In May the union had 3,500 members.")
+        r = verify(answer("In May 3,501 members joined.", "In May the union had 3,500 members"), [members], "m",
+                   page_text=lambda d, p: "May 3,501")
+        self.assertEqual(r["status"], "unverified")
+
+
+class DateRuleThroughTheAppTests(AppTestCase):
+    def test_the_engine_reads_the_whole_cited_page_from_the_store(self):
+        from fpdf import FPDF
+        pdf = FPDF()
+        pdf.set_font("Helvetica", size=11)
+        pdf.add_page()
+        lines = ["Federal Deposit Insurance Corporation", "Statement of Income and Fund Balance",
+                 "For the Years Ended December 31", "(Dollars in Thousands)"]
+        lines += [f"Line item {i} on this page, without any bearing on the question asked." for i in range(20)]
+        lines += ["Deposit Insurance Fund net income", "Net Income (Loss) 15,259,556 (9,378,885)"]
+        for line in lines:
+            pdf.multi_cell(0, 6, line)
+            pdf.ln(1)
+        self.settings = replace(self.settings, top_k=1)
+        self.client_with(answer(DIF_ANSWER, "Net Income (Loss) 15,259,556 (9,378,885)"))
+        self.assertEqual(self.upload(bytes(pdf.output()), "fdic.pdf").status_code, 201)
+        store = self.client.app.state.store
+        self.assertIn("For the Years Ended December 31", store.page_text(1, 1))
+        self.assertIn("Net Income (Loss) 15,259,556", store.page_text(1, 1))
+        self.assertEqual(store.page_text(1, 99), "")
+        r = self.client.post("/api/ask", json={"question": DIF_QUESTION}).json()
+        self.assertNotIn("December 31", " ".join(p["text"] for p in r["passages"]))    # not in what was retrieved
+        self.assertEqual((r["status"], r["verifier_version"]), ("answered", VERIFIER_VERSION))
+        self.assertEqual(VERIFIER_VERSION, "quote-and-figure/3")
+
+
 class VerifierVersionTests(AppTestCase):
     def test_lenient_mode_reports_the_old_verifier(self):
         self.settings = replace(self.settings, strict_verify=False)
