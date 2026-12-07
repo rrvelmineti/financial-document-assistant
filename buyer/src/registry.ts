@@ -15,8 +15,41 @@ import { createHash } from "node:crypto";
 export const MCP_URL = process.env.CONCORDIUM_MCP_URL || "https://agent-registry-mcp.concordium.com/mcp";
 export const MCP_NETWORK = process.env.CONCORDIUM_MCP_NETWORK || "testnet";
 export const TESTNET_CAIP2 = "ccd:4221332d34e1694168c2a0c0b3fd0f27";
-/** The CIS-8004 registry we trust, as CAIP-10: <chain>:<index>.<subindex>. */
-export const TRUSTED_REGISTRY = process.env.TRUSTED_REGISTRY || `${TESTNET_CAIP2}:12802.0`;
+export const DEFAULT_TRUSTED_REGISTRY = `${TESTNET_CAIP2}:12802.0`;
+
+/** A CIS-8004 registry contract: CAIP-2 chain, contract index and subindex. */
+export interface Registry {
+  chain: string;
+  index: number;
+  subindex: number;
+  /** As the card and badge write it: <chain>:<index>.<subindex> */
+  caip10: string;
+}
+
+/** Parse `ccd:<32 hex genesis>:<index>.<subindex>`; throws on anything else. */
+export function parseRegistry(value: string): Registry {
+  const m = /^(ccd:[0-9a-f]{32}):(\d+)\.(\d+)$/.exec(value.trim());
+  if (!m || !Number.isSafeInteger(Number(m[2])) || !Number.isSafeInteger(Number(m[3])))
+    throw new Error(`TRUSTED_REGISTRY must look like ${DEFAULT_TRUSTED_REGISTRY} (<chain>:<index>.<subindex>), not "${value}".`);
+  const [index, subindex] = [Number(m[2]), Number(m[3])];
+  return { chain: m[1], index, subindex, caip10: `${m[1]}:${index}.${subindex}` };
+}
+
+/** The CIS-8004 registry we trust (TRUSTED_REGISTRY, default testnet <12802,0>). */
+export const REGISTRY = parseRegistry(process.env.TRUSTED_REGISTRY?.trim() || DEFAULT_TRUSTED_REGISTRY);
+/** The same, as CAIP-10: <chain>:<index>.<subindex>. */
+export const TRUSTED_REGISTRY = REGISTRY.caip10;
+
+/** Refuse to run with a registry on another chain than the one we pay on. */
+export function assertRegistryOn(network: string, registry: Registry = REGISTRY): void {
+  if (registry.chain !== network) throw new Error(`TRUSTED_REGISTRY is on ${registry.chain}, but NETWORK is ${network}.`);
+}
+
+/** The agent's CIS-2 token address, from the registry indexer if it did not come with the record. */
+export async function tokenAddressOf(agent: AgentRecord, registry: Registry = REGISTRY, call: typeof mcp = mcp): Promise<string> {
+  if (agent.token_address) return agent.token_address;
+  return (await call<{ token_address: string }>("token_address", { contract_index: registry.index, token_id: String(agent.token_id) })).token_address;
+}
 export const BADGE_EXTENSION = "https://docs.concordium.com/a2a-extensions/concordium-badge/v1";
 
 export interface AgentRecord {
@@ -177,8 +210,7 @@ export function sameEndpoint(a: string, b: string): boolean {
 export async function findSellerByEndpoint(endpoint: string, deps: EndpointLookupDeps = {}): Promise<RegisteredSeller | null> {
   const {
     searchAgents: search = searchAgents,
-    tokenAddressOf = async (a: AgentRecord) =>
-      a.token_address ?? (await mcp<{ token_address: string }>("token_address", { contract_index: 12802, token_id: String(a.token_id) })).token_address,
+    tokenAddressOf: tokenOf = (a: AgentRecord) => tokenAddressOf(a),
     verify = async (tokenAddress: string, agent: AgentRecord) => (await verifyAgent(tokenAddress, fetch, agent)).report,
     onSearch,
   } = deps;
@@ -199,7 +231,7 @@ export async function findSellerByEndpoint(endpoint: string, deps: EndpointLooku
   onSearch?.(endpoint, agents.length, local.length);
   let fallback: RegisteredSeller | null = null;
   for (const agent of local) {
-    const tokenAddress = await tokenAddressOf(agent);
+    const tokenAddress = await tokenOf(agent);
     const report = await verify(tokenAddress, agent);
     if (!report.endpoint || !sameEndpoint(report.endpoint, endpoint)) continue;
     if (report.ok) return { tokenAddress, agent, report };

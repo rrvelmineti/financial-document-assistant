@@ -1,8 +1,25 @@
 import { resolve } from "node:path";
 import { CONCORDIUM_TESTNET_CAIP2 } from "@x402/concordium";
 
-/** The CIS-8004 Agent Registry contract on Concordium testnet (`<12802,0>`). */
-export const TESTNET_REGISTRY = { index: 12802n, subindex: 0n };
+/** The CIS-8004 Agent Registry contract on Concordium testnet (`<12802,0>`), the default TRUSTED_REGISTRY. */
+export const DEFAULT_TRUSTED_REGISTRY = `${CONCORDIUM_TESTNET_CAIP2}:12802.0`;
+
+/** A CIS-8004 registry contract, written CAIP-10 style as `<chain>:<index>.<subindex>`. */
+export interface Registry {
+  /** CAIP-2 chain id, e.g. ccd:4221332d34e1694168c2a0c0b3fd0f27 */
+  chain: string;
+  index: bigint;
+  subindex: bigint;
+  /** The value as written, e.g. ccd:4221332d34e1694168c2a0c0b3fd0f27:12802.0 */
+  caip10: string;
+}
+
+/** Parse `ccd:<32 hex genesis>:<index>.<subindex>`; throws on anything else. */
+export function parseRegistry(value: string): Registry {
+  const m = /^(ccd:[0-9a-f]{32}):(\d+)\.(\d+)$/.exec(value.trim());
+  if (!m) throw new Error(`TRUSTED_REGISTRY must look like ${DEFAULT_TRUSTED_REGISTRY} (<chain>:<index>.<subindex>), not "${value}".`);
+  return { chain: m[1], index: BigInt(m[2]), subindex: BigInt(m[3]), caip10: `${m[1]}:${BigInt(m[2])}.${BigInt(m[3])}` };
+}
 
 export interface Config {
   port: number;
@@ -35,6 +52,8 @@ export interface Config {
   demoBuyerAddress: string;
   /** Operator token that opens every audit record ("" disables operator access). Never logged. */
   adminToken: string;
+  /** The CIS-8004 registry the agent is registered in (TRUSTED_REGISTRY); on the same chain as `network`. */
+  trustedRegistry: Registry;
 }
 
 function required(env: NodeJS.ProcessEnv, name: string): string {
@@ -53,6 +72,9 @@ function positiveMs(env: NodeJS.ProcessEnv, name: string, fallback: number): num
 export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
   const price = env.PRICE_AMOUNT?.trim() || "50000"; // 0.05 CCD
   if (!/^[1-9]\d*$/.test(price)) throw new Error("PRICE_AMOUNT must be a positive integer in the asset's smallest unit.");
+  const network = env.NETWORK?.trim() || CONCORDIUM_TESTNET_CAIP2;
+  const trustedRegistry = parseRegistry(env.TRUSTED_REGISTRY?.trim() || DEFAULT_TRUSTED_REGISTRY);
+  if (trustedRegistry.chain !== network) throw new Error(`TRUSTED_REGISTRY is on ${trustedRegistry.chain}, but NETWORK is ${network}.`);
   return {
     port: Number(env.PORT || 4021),
     publicUrl: (env.PUBLIC_URL?.trim() || `http://localhost:${env.PORT || 4021}`).replace(/\/$/, ""),
@@ -60,7 +82,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
     internalApiKey: env.INTERNAL_API_KEY?.trim() || "",
     facilitatorUrl: required(env, "FACILITATOR_URL").replace(/\/$/, ""),
     facilitatorToken: env.FACILITATOR_TOKEN?.trim() || "",
-    network: env.NETWORK?.trim() || CONCORDIUM_TESTNET_CAIP2,
+    network,
     sellerAddress: required(env, "SELLER_ADDRESS"),
     priceAmount: price,
     priceAsset: env.PRICE_ASSET?.trim() || "CCD",
@@ -74,5 +96,6 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
     badgeCheckUrl: (env.BADGE_CHECK_URL?.trim() || "https://agent-registry-mcp.concordium.com").replace(/\/+$/, ""),
     demoBuyerAddress: env.DEMO_BUYER_ADDRESS?.trim() || "",
     adminToken: env.ADMIN_TOKEN?.trim() || "",
+    trustedRegistry,
   };
 }

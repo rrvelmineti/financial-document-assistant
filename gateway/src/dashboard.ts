@@ -10,7 +10,7 @@
 import { CONCORDIUM_MAINNET_CAIP2, CONCORDIUM_NETWORK_TO_EXPLORER, CONCORDIUM_TESTNET_CAIP2 } from "@x402/concordium";
 import type { AuditRecord, SettlementStatus } from "./audit.js";
 import type { AuditView } from "./privacy.js";
-import { TESTNET_REGISTRY } from "./config.js";
+import type { Registry } from "./config.js";
 
 export const DASHBOARD_RECORDS = 20;
 export const DEFAULT_BADGE_CHECK_BASE = "https://agent-registry-mcp.concordium.com";
@@ -71,6 +71,8 @@ export interface DashboardData {
   agentId: string;
   tokenAddress: string;
   sellerAddress: string;
+  /** The CIS-8004 registry contract (TRUSTED_REGISTRY), linked on CCDExplorer when it is on this network. */
+  registry?: Registry;
   price: { amount: string; asset: string };
   badge: BadgeStatus;
   /** Newest first, as this viewer may see them. */
@@ -156,8 +158,7 @@ export function renderDashboard(d: DashboardData): string {
   const net = mcpNetwork(d.network) ?? d.network;
   const link = (href: string | null | undefined, text: string, cls = "") =>
     href ? `<a${cls ? ` class="${cls}"` : ""} href="${esc(href)}" rel="noopener">${esc(text)}</a>` : esc(text);
-  const registryLink =
-    explorer && d.network === CONCORDIUM_TESTNET_CAIP2 ? `${explorer}/instance/${TESTNET_REGISTRY.index}/${TESTNET_REGISTRY.subindex}` : null;
+  const registryLink = explorer && d.registry?.chain === d.network ? `${explorer}/instance/${d.registry.index}/${d.registry.subindex}` : null;
   const walletLink = explorer ? `${explorer}/account/${d.sellerAddress}` : null;
 
   const badge = {
@@ -267,7 +268,7 @@ footer { margin: 24px 0 8px; font-size: .85em; }
 <dt>Agent ID</dt><dd><strong>${esc(d.agentId || "not registered")}</strong></dd>
 <dt>Token</dt><dd class="mono">${esc(d.tokenAddress ? bareToken(d.tokenAddress) : "–")}</dd>
 <dt>Badge</dt><dd>${badge} ${d.badge.checkUrl ? `<br>${link(d.badge.checkUrl, "public badge check")}` : ""}${issues}</dd>
-<dt>Explorer</dt><dd>${link(walletLink, "agent wallet on CCDExplorer")}${registryLink ? `<br>${link(registryLink, `registry contract ${TESTNET_REGISTRY.index},${TESTNET_REGISTRY.subindex} on CCDExplorer`)}` : ""}</dd>
+<dt>Explorer</dt><dd>${link(walletLink, "agent wallet on CCDExplorer")}${registryLink ? `<br>${link(registryLink, `registry contract ${d.registry!.index},${d.registry!.subindex} on CCDExplorer`)}` : ""}</dd>
 <dt>Card</dt><dd>${link(`${d.publicUrl}/.well-known/agent-card.json`, "agent-card.json")}</dd>
 </dl>
 </section>

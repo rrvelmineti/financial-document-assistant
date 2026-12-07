@@ -9,11 +9,14 @@ answers on mainnet, in order. The technical switches are in [HACKATHON.md, "Path
   a Concordium identity provider. The seller's identity is what buyers trust when they pay.
 - Register the agent on the mainnet CIS-8004 registry (`npm run register`), then build the card
   (`npm run make-card`), deploy it, re-pin its hash (`npm run pin`) and check the badge (`npm run check-badge`).
-- Switch configuration: `NETWORK`, `TRUSTED_REGISTRY` and `CONCORDIUM_MCP_NETWORK`.
-- Two small code changes first, because the testnet registry contract `<12802,0>` is still hard-coded:
-  the `token_address` lookups in `buyer/src/demo.ts`, `buyer/src/mcp-ask.ts` and `buyer/src/registry.ts` should take
-  the contract index from `TRUSTED_REGISTRY`, and `TESTNET_REGISTRY` in `gateway/src/config.ts` (used for the
-  dashboard's registry link) should come from the environment.
+- Switch configuration, with no code change: `NETWORK`, `TRUSTED_REGISTRY` and `CONCORDIUM_MCP_NETWORK`.
+  - `TRUSTED_REGISTRY` names the CIS-8004 contract as `<chain>:<index>.<subindex>`. It defaults to testnet
+    `ccd:4221332d34e1694168c2a0c0b3fd0f27:12802.0`. For mainnet:
+    `TRUSTED_REGISTRY=ccd:9dd9ca4d19e9393877d2c44b70f89acb:10082.0`.
+  - Set it on both sides. The buyer trusts only cards whose badge and registration name this registry, and looks
+    up token addresses in it (`buyer/src/registry.ts`). The gateway links it on the dashboard (`gateway/src/config.ts`).
+  - The buyer and the gateway both refuse a `TRUSTED_REGISTRY` that is malformed or on another chain than
+    `NETWORK`.
 
 ## 2. Settle in a stablecoin, not CCD
 

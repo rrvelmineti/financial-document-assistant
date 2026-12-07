@@ -14,6 +14,7 @@
  *
  * Env: BUYER_ADDRESS + BUYER_PRIVATE_KEY (or BUYER_WALLET_FILE); optional AGENT_TOKEN_ADDRESS
  * (else the registry is searched for AGENT_QUERY, default "verifiedanswers"); MAX_PRICE_MICROCCD;
+ * TRUSTED_REGISTRY (CIS-8004 contract as <chain>:<index>.<subindex>, default testnet <12802,0>);
  * ENGINE_URL / FACILITATOR_URL (else derived from the gateway's host name); WARMUP_SECONDS (default 90, 0 = off);
  * CCD_SUBMIT=wallet-proxy to read the nonce and balances over HTTPS instead of gRPC on port 20000.
  */
@@ -23,7 +24,9 @@ import { fetchOwnRecord, ownRecordVerdict } from "./audit.js";
 import { startFakeSeller, hijack } from "./fake-seller.js";
 import { citationLines, verificationLine } from "./format.js";
 import { countingSigner, knownSellers, type Limits, type Offer, offerPrice, PaymentRefused, payingFetch } from "./pay.js";
-import { type AgentRecord, findSellerByEndpoint, lookupAgent, mcp, type RegisteredSeller, searchAgents, TESTNET_CAIP2, verifyAgent } from "./registry.js";
+import {
+  type AgentRecord, assertRegistryOn, findSellerByEndpoint, lookupAgent, type RegisteredSeller, searchAgents, TESTNET_CAIP2, tokenAddressOf, verifyAgent,
+} from "./registry.js";
 import { balanceReader, buyerAccount, ccd } from "./wallet.js";
 import { servicesToWake, wakeServices, warmupTimeoutMs } from "./warmup.js";
 
@@ -62,9 +65,7 @@ async function discover(): Promise<{ given: boolean; candidates: Array<{ tokenAd
     const query = process.env.AGENT_QUERY || "verifiedanswers";
     const agents = await searchAgents(query);
     console.log(`   search_agents("${query}") on testnet: ${agents.length} active match(es)`);
-    for (const a of agents) {
-      tokens.push(a.token_address ?? (await mcp<{ token_address: string }>("token_address", { contract_index: 12802, token_id: String(a.token_id) })).token_address);
-    }
+    for (const a of agents) tokens.push(await tokenAddressOf(a));
   }
   const candidates = [];
   for (const tokenAddress of tokens) {
@@ -118,6 +119,7 @@ async function trustSeller(given: boolean, candidates: Array<{ tokenAddress: str
 }
 
 async function main() {
+  assertRegistryOn(network);
   const account = buyerAccount();
   const balance = balanceReader(network);
   const limits: Limits = { network, asset: "CCD", maxAmount };

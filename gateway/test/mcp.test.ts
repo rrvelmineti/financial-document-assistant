@@ -16,7 +16,7 @@ import type { PaymentPayload, PaymentRequired, PaymentRequirements, SettleRespon
 import { CONCORDIUM_TESTNET_CAIP2 } from "@x402/concordium";
 import { createApp } from "../src/app.js";
 import { MemoryAuditStore, verifyChain } from "../src/audit.js";
-import type { Config } from "../src/config.js";
+import { type Config, DEFAULT_TRUSTED_REGISTRY, parseRegistry } from "../src/config.js";
 
 const NETWORK = CONCORDIUM_TESTNET_CAIP2;
 const SELLER = "3whdieGHx43KKRwQYbC5pAUdmWZ61B7yreNRU9i36MtdCvajR8";
@@ -66,7 +66,7 @@ const config: Config = {
   facilitatorToken: "", network: NETWORK, sellerAddress: SELLER, priceAmount: "50000", priceAsset: "CCD", maxTimeoutSeconds: 120,
   engineTimeoutMs: 90_000, facilitatorTimeoutMs: 90_000,
   databaseUrl: "", agentCardPath: "", agentTokenAddress: "ccd:test/cis-2:abc", agentId: "42", badgeCheckUrl: "https://badge.test",
-  demoBuyerAddress: "", adminToken: "admin-secret",
+  demoBuyerAddress: "", adminToken: "admin-secret", trustedRegistry: parseRegistry(DEFAULT_TRUSTED_REGISTRY),
 };
 
 /** Stands in for the Concordium client scheme: a signed sponsored transaction from the buyer. */

@@ -48,6 +48,7 @@ Write down the three addresses. Keep the three keys in a password manager.
    | gateway | `AGENT_ID`, `AGENT_TOKEN_ADDRESS` | leave empty for now |
    | gateway | `DEMO_BUYER_ADDRESS` | buyer address: its audit records are shown in full as public demo data |
    | gateway | `ADMIN_TOKEN` | a long random secret for the operator's view of the audit log (optional) |
+   | gateway | `TRUSTED_REGISTRY` | optional; defaults to the testnet CIS-8004 registry `ccd:4221332d34e1694168c2a0c0b3fd0f27:12802.0` |
 
    `INTERNAL_API_KEY` and `FACILITATOR_TOKEN` are generated and shared between the services automatically.
 3. **Wait for the engine's first deploy.** `backend/seed.py` embeds the three PDFs, about 1,700 passages, so the first start takes a few minutes. Later deploys skip files that are already indexed.

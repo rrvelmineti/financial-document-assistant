@@ -140,7 +140,7 @@ export function createApp({ config, facilitator, audit, engineFetch = fetch, age
     res.send(
       renderDashboard({
         publicUrl: config.publicUrl, network: config.network, agentId: config.agentId, tokenAddress: config.agentTokenAddress,
-        sellerAddress: config.sellerAddress, price, badge: status, records, head,
+        sellerAddress: config.sellerAddress, registry: config.trustedRegistry, price, badge: status, records, head,
       }),
     );
   });

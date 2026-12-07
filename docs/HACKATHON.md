@@ -152,9 +152,8 @@ All on Concordium testnet. The [README](../README.md#live-links-testnet) has the
 
 - **Mostly configuration.**
   - Network: `NETWORK=ccd:9dd9ca4d19e9393877d2c44b70f89acb`
-  - Registry: `TRUSTED_REGISTRY=…:10082.0` (mainnet CIS-8004 `<10082,0>`)
+  - Registry: `TRUSTED_REGISTRY=ccd:9dd9ca4d19e9393877d2c44b70f89acb:10082.0` (mainnet CIS-8004 `<10082,0>`), on the buyer and the gateway. The buyer's `token_address` lookups and the gateway's dashboard link read it; both refuse a registry on another chain than `NETWORK`.
   - MCP: `CONCORDIUM_MCP_NETWORK=mainnet`
-  - Code: the testnet registry index `12802` is still hard-coded in the buyer's `token_address` lookups and in the gateway's `TESTNET_REGISTRY` (dashboard link); both should read the registry from the environment ([path to production](PATH-TO-PRODUCTION.md)).
 - **Stablecoin pricing.** Switch from CCD with `PRICE_ASSET=USDR` (StablR's protocol-level token, 6 decimals) or `EURR`. The x402 Concordium scheme already supports PLT `TokenUpdate` transfers, and the buyer's spend controls recognise USDR as a USD-pegged default asset. The facilitator needs the matching `maxAmount` entry.
 - **Facilitator hardening.**
   - Keep the sponsor key in a KMS-backed signer (`toConcordiumFacilitatorSigner` accepts any `AccountSigner`).
