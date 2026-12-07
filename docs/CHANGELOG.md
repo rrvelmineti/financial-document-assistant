@@ -1,5 +1,18 @@
 # Changelog
 
+## 2026-12-07 (later)
+
+**Gateway**
+- The audit head is anchored on chain again after the re-pin. The new anchor covers record #66, and `audit:verify` finds both anchors (#45 and #66) match the chain.
+
+**Registry and Agent Card**
+- The Agent Card now names verifier `quote-and-figure/3` and is re-pinned on chain. The served card matches the pin and the badge is still valid.
+
+**Docs**
+- CLAUDE.md and the testnet setup guide say `AGENT_TOKEN_ADDRESS` must be the short badge token (`JyP9UrFVDuoLXrDcfXPYK`). `check-badge` rejects the long `ccd:…/cis-2:…` form. CLAUDE.md also lists the values needed for the card steps.
+
+<!-- up to: 589768e -->
+
 ## 2026-12-07
 
 Covers the last 30 commits (6 and 7 December).
