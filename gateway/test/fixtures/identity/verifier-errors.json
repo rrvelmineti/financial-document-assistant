@@ -1,0 +1,13 @@
+{
+  "_recorded": "Responses of Concordium's hosted testnet verifier (POST https://web3id-verifier.testnet.concordium.com/v0/verify, version 0.8.0), recorded 2026-12-07. Bodies are JSON strings.",
+  "inactive": {
+    "_input": "a real testnet presentation from the Concordium JS SDK's tests (packages/sdk/test/client/web3id.test.ts, made 2024-05-10), whose identity credential is no longer active",
+    "status": 400,
+    "body": "\"One or more credentials are not active at present.\""
+  },
+  "malformed": {
+    "_input": "{} and a presentation with a truncated credential id",
+    "status": 400,
+    "body": "\"Invalid presentation format: Failed to deserialize the JSON body into the target type\""
+  }
+}

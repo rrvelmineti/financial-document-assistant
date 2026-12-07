@@ -1,5 +1,6 @@
 import { resolve } from "node:path";
 import { CONCORDIUM_TESTNET_CAIP2 } from "@x402/concordium";
+import { DEFAULT_VERIFIER_URL, type Fact, parseFacts } from "./identity.js";
 
 /** The CIS-8004 Agent Registry contract on Concordium testnet (`<12802,0>`), the default TRUSTED_REGISTRY. */
 export const DEFAULT_TRUSTED_REGISTRY = `${CONCORDIUM_TESTNET_CAIP2}:12802.0`;
@@ -62,6 +63,10 @@ export interface Config {
    * registry entry and stays off this internet-facing server.
    */
   anchor: { intervalMinutes: number; address: string; privateKey: string } | null;
+  /** PROOF_FACTS: the identity facts proofs must show (default adult,id-document-valid); /prove asks for these. */
+  proofFacts: Fact[];
+  /** CONCORDIUM_VERIFIER_URL: Concordium's Web3 ID verifier (default: the hosted testnet one). */
+  verifierUrl: string;
 }
 
 function required(env: NodeJS.ProcessEnv, name: string): string {
@@ -123,5 +128,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
     trustedRegistry,
     demoFaultInjection: env.DEMO_FAULT_INJECTION?.trim() === "1",
     anchor: anchorConfig(env, sellerAddress),
+    proofFacts: parseFacts(env.PROOF_FACTS),
+    verifierUrl: env.CONCORDIUM_VERIFIER_URL?.trim() || DEFAULT_VERIFIER_URL,
   };
 }

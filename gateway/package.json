@@ -21,6 +21,7 @@
     "audit:anchor": "tsx scripts/anchor-audit.ts"
   },
   "dependencies": {
+    "@concordium/browser-wallet-api-helpers": "3.3.0",
     "@concordium/web-sdk": "^12.1.0",
     "@modelcontextprotocol/sdk": "1.32.2",
     "@x402/concordium": "2.33.0",

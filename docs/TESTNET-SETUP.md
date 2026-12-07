@@ -131,6 +131,43 @@ If gRPC to the node on port 20000 is blocked (for example in a cloud session beh
 
 If you later change `PUBLIC_URL`, the price or the card text, repeat steps 2 to 5. Any change to the card changes its hash.
 
+## 3b. Make the identity proofs on `/prove` (you, in Chrome)
+
+The gateway's `/prove` page asks your Concordium Wallet for Web for a zero-knowledge proof about the identity behind an
+account. It uses range proofs only: **18 or over**, and **ID document valid for at least 90 more days**. Nothing is
+revealed. The proof is bound to how it will be used (x402 issue #4182):
+- the **seller** proof is bound to the gateway's origin and its payTo account;
+- the **buyer** proof is bound to the buyer's account.
+
+You make two proofs:
+- **seller**: from the seller account; served at `/.well-known/concordium-proof.json`, and buyers check it before paying;
+- **buyer**: from the demo buyer account; attached to payments when the gateway sets `REQUIRE_BUYER_PROOF=1`.
+
+Both accounts must be in your Concordium Wallet for Web.
+
+1. In Chrome with the Concordium Wallet for Web extension, unlock the wallet and switch it to **Testnet**.
+   In the wallet, select the **seller** account.
+2. Open https://verifiedanswers-gateway.onrender.com/prove. The first box should read *Concordium Wallet for Web found*.
+3. Click **Connect wallet** and approve the connection in the popup. The box shows *Connected on testnet: <account>*.
+4. Under *What to prove*, keep **Seller**. *Bound account* shows the payTo account. If a yellow warning says your
+   connected account is a different one, select the seller account in the wallet and click **Connect wallet** again.
+5. Click **Request proof**. In the wallet popup, check that the proof is for the **seller** account, then click
+   **Approve** (the wallet may say *Accept* or *Prove*).
+6. The page checks the proof with Concordium's testnet verifier and lists each check with a ✓. When it says
+   *Proof verified*, click **Download proof JSON**. You get `concordium-proof.json`.
+7. Buyer proof: in the wallet, select the **demo buyer** account. On the page, pick **Buyer**, click **Connect wallet**
+   again, then **Request proof**, approve, and **Download proof JSON**. You get `buyer-proof.json`.
+8. Send both files to be committed: `gateway/concordium-proof.json` and `buyer/proofs/demo-buyer.json`. They contain
+   no personal data, only range proofs and a credential id that is public on chain.
+
+If step 5 fails with *The wallet could not make the proof*, the likely cause is the ID-document fact:
+- your identity has no ID-document expiry date (it is optional at the test identity provider), or
+- your document expires within 90 days.
+
+Click **Make an adult-only proof instead**. Then set `PROOF_FACTS=adult` on the gateway and for the buyer.
+
+The proof's `validTo` is the date the ID-document fact runs out. Make new proofs before then.
+
 ## 4. Buy (you run the demo)
 
 ```bash

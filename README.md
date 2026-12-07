@@ -88,6 +88,7 @@ The services run on Render's free plan. The first request after 15 quiet minutes
 | Agent Card | https://verifiedanswers-gateway.onrender.com/.well-known/agent-card.json |
 | Public badge check (expect `badge_valid: true`) | https://agent-registry-mcp.concordium.com/v1/check-badge/JyP9UrFVDuoLXrDcfXPYK?network=testnet |
 | Audit chain head | https://verifiedanswers-gateway.onrender.com/audit/head |
+| Make a zero-knowledge identity proof with the Concordium Wallet for Web (seller or buyer; nothing revealed) | https://verifiedanswers-gateway.onrender.com/prove |
 
 Agent id `1843`, token address `JyP9UrFVDuoLXrDcfXPYK`, registry contract `<12802,0>`, seller and `agentWallet`
 `2z8naD6nBRhyKWaXTvk1xS68EbjEUyhgFWbkDFbWWjCmUKQH2U`.

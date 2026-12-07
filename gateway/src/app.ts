@@ -12,6 +12,8 @@
  *   GET  /dashboard   a plain HTML page: the agent, its live badge status, its price and the latest audit records.
  *   GET  /try    the public "Try it" page: a server-side demo buyer (the buyer agent's own code) pays this gateway's
  *                public POST /ask while the page streams every step (POST /try/run, server-sent events). See try.ts.
+ *   GET  /prove  make a Concordium zero-knowledge identity proof (seller or buyer) with the Concordium Wallet for Web,
+ *                checked with Concordium's testnet verifier, offered for download. See prove.ts and identity.ts.
  */
 import { randomUUID } from "node:crypto";
 import express, { type Request, type Response } from "express";
@@ -27,6 +29,7 @@ import { type EngineResult, guardFaultInjection } from "./billing.js";
 import type { Config } from "./config.js";
 import { badgeChecker, DASHBOARD_RECORDS, renderDashboard } from "./dashboard.js";
 import { MCP_PATH, MCP_TOOL, mcpRouter } from "./mcp.js";
+import { type ProveDeps, proveRouter } from "./prove.js";
 import { type TryDeps, tryRouter } from "./try.js";
 
 export const AUDIT_ID_HEADER = "x-va-audit-id";
@@ -43,9 +46,11 @@ export interface AppDeps {
   badgeFetch?: typeof fetch;
   /** The public "Try it" page (GET /try). Omitted: the page is shown as not enabled. */
   tryIt?: Omit<TryDeps, "config" | "audit">;
+  /** The /prove page (fetch for Concordium's verifier, clock); tests inject fakes. */
+  prove?: Omit<ProveDeps, "config">;
 }
 
-export function createApp({ config, facilitator, audit, engineFetch = fetch, agentCard = null, badgeFetch = fetch, tryIt = { tryConfig: null } }: AppDeps) {
+export function createApp({ config, facilitator, audit, engineFetch = fetch, agentCard = null, badgeFetch = fetch, tryIt = { tryConfig: null }, prove = {} }: AppDeps) {
   const pending = new Map<string, { draft: Draft; receiptSha256: string; timer: NodeJS.Timeout }>();
   const accessOf = (req: Request) =>
     accessFrom({ authorization: req.header("authorization"), receipt: req.header(RECEIPT_HEADER) }, config);
@@ -110,6 +115,8 @@ export function createApp({ config, facilitator, audit, engineFetch = fetch, age
 
   const app = express();
   app.disable("x-powered-by");
+  // Before the 16 kB JSON limit: POST /prove/check takes a proof file (its own 64 kB limit).
+  app.use(proveRouter({ ...prove, config }));
   app.use(express.json({ limit: "16kb" }));
 
   app.get("/health", (_req, res) => {
@@ -131,6 +138,7 @@ export function createApp({ config, facilitator, audit, engineFetch = fetch, age
       audit_head: `${config.publicUrl}/audit/head`,
       dashboard: `${config.publicUrl}/dashboard`,
       try_it: `${config.publicUrl}/try`,
+      prove: `${config.publicUrl}/prove`,
     });
   });
 
