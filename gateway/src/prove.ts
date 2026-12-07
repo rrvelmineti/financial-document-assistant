@@ -31,6 +31,18 @@ export interface ProveDeps {
   now?: () => Date;
 }
 
+/**
+ * The /prove page's CSP. The Concordium Wallet for Web injects a script into the page that compiles WebAssembly,
+ * which needs 'wasm-unsafe-eval' (WebAssembly compilation only; it does not allow eval() or new Function()).
+ * Without it the wallet's inject.js throws a CompileError and never registers. 'unsafe-eval' stays out, and no
+ * other route gets this: /try and /dashboard keep their own policies.
+ */
+export const PROVE_CSP =
+  "default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; connect-src 'self'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'";
+
+/** How long the page waits for the wallet to announce itself before saying it is missing. */
+export const WALLET_DETECT_MS = 5000;
+
 const CHECKS_PER_WINDOW = 60;
 const WINDOW_MS = 10 * 60 * 1000;
 
@@ -100,7 +112,7 @@ export function proveRouter({ config, verifierFetch = fetch, now = () => new Dat
   router.get("/prove", (_req, res) => {
     res.setHeader("Content-Type", "text/html; charset=utf-8");
     res.setHeader("Cache-Control", "no-store");
-    res.setHeader("Content-Security-Policy", "default-src 'none'; script-src 'self'; connect-src 'self'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'");
+    res.setHeader("Content-Security-Policy", PROVE_CSP);
     res.setHeader("X-Content-Type-Options", "nosniff");
     res.send(renderProvePage(config, now()));
   });
@@ -196,6 +208,7 @@ verifier, and offered for download. Nothing is stored on this server.</p>
 <h2>1. Connect your wallet</h2>
 <p id="wallet" class="status">Looking for the Concordium Wallet for Web extension…</p>
 <button type="button" id="connect" disabled>Connect wallet</button>
+<button type="button" id="redetect" class="alt" hidden>Retry detection</button>
 
 <h2>2. What to prove</h2>
 <fieldset>
@@ -253,13 +266,22 @@ export const PROVE_JS = `"use strict";
   }
 
   if (!window.concordiumHelpers) { $("wallet").textContent = "The wallet helper did not load."; return; }
-  window.concordiumHelpers.detectConcordiumProvider(5000).then(function (p) {
-    provider = p; $("wallet").className = "status ok"; $("wallet").textContent = "Concordium Wallet for Web found. Connect it to continue."; $("connect").disabled = false;
-    p.on && p.on("accountChanged", function (a) { account = a; refresh(); });
-  }).catch(function () {
-    $("wallet").className = "status bad";
-    $("wallet").textContent = "No Concordium Wallet for Web found. Install the extension in Chrome, create or restore your testnet wallet, then reload this page.";
-  });
+  var detecting = false;
+  function detect() {
+    if (detecting || provider) return;
+    detecting = true; $("redetect").hidden = true;
+    $("wallet").className = "status"; $("wallet").textContent = "Looking for the Concordium Wallet for Web extension (up to ${WALLET_DETECT_MS / 1000} seconds)\u2026";
+    window.concordiumHelpers.detectConcordiumProvider(${WALLET_DETECT_MS}).then(function (p) {
+      detecting = false; provider = p; $("wallet").className = "status ok"; $("wallet").textContent = "Concordium Wallet for Web found. Connect it to continue."; $("connect").disabled = false;
+      p.on && p.on("accountChanged", function (a) { account = a; refresh(); });
+    }).catch(function () {
+      detecting = false; $("redetect").hidden = false;
+      $("wallet").className = "status bad";
+      $("wallet").textContent = "No Concordium Wallet for Web found after ${WALLET_DETECT_MS / 1000} seconds. Install the extension in Chrome and create or restore your testnet wallet, then press Retry detection (or reload this page).";
+    });
+  }
+  $("redetect").addEventListener("click", detect);
+  detect();
 
   $("connect").addEventListener("click", function () {
     provider.connect().then(function (a) {
