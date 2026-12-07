@@ -110,7 +110,9 @@ Agent id `1843`, token address `JyP9UrFVDuoLXrDcfXPYK`, registry contract `<1280
 | --- | --- |
 | `register`: mint agent 1843 | [`2b9c8635…`](https://ccdexplorer.io/testnet/transaction/2b9c8635d58dd031569cf5ccd93bd5e06e68af4cc9c9c404a3fef740da639d90) |
 | `setAgentURI`: first pin of the card hash | [`6c7aedd2…`](https://ccdexplorer.io/testnet/transaction/6c7aedd2fc27338192893717372b9be623953aee70e34b2f373f3844591ce8fd) |
-| `setAgentURI`: re-pin after adding the MCP endpoint (current card) | [`ddc60281…`](https://ccdexplorer.io/testnet/transaction/ddc602816ba44ca284bbd6c7e2abe8626819f77103a62b02f1a9a5ccfff943a2) |
+| `setAgentURI`: re-pin after adding the MCP endpoint | [`ddc60281…`](https://ccdexplorer.io/testnet/transaction/ddc602816ba44ca284bbd6c7e2abe8626819f77103a62b02f1a9a5ccfff943a2) |
+| `setAgentURI`: re-pin with the Concordium identity extension (seller proof, buyer proofs required; current card, sha256 `4ebdc8ad…`) | [`94520077…`](https://ccdexplorer.io/testnet/transaction/94520077d1bff445f153826e7cd330e62bd022d964cd776d61ba256ccdb80b2a) |
+| Audit head anchored on chain after that re-pin (record #86) | [`c6c7a471…`](https://ccdexplorer.io/testnet/transaction/c6c7a4716aafbc06298058e3fbb6232b417092968c4361eb2e26827b1badac21) |
 | Paid answer over HTTP: DIF net income 2024 (verifier `/1`; today's strict `/2` withholds it, see below) | [`9f8e2e34…`](https://ccdexplorer.io/testnet/transaction/9f8e2e34db31de1eee83730ef0a8f8e0e805a76807e036304a96c60aa4e3e701) |
 | Paid answer over HTTP: US budget deficit FY2025 | [`071efd75…`](https://ccdexplorer.io/testnet/transaction/071efd7573e18865035865cf3bd89faa328da11f02c74adc60245725e1876e66) |
 | Paid answer over MCP: US budget deficit FY2025 | [`610cb845…`](https://ccdexplorer.io/testnet/transaction/610cb845ece25ce92b60e425a44c3e97df2ebf6bbd408ea65aad5fdcf64b452b) |
