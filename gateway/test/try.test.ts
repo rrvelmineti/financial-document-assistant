@@ -211,6 +211,11 @@ describe("Try it: the demo questions", () => {
     expect(qs[0].question).toBe("What was the U.S. government's budget deficit for fiscal year 2025?");
     expect(qs.map((q) => q.expected)).toEqual(["answered", "answered", "answered", "answered", "not_found"]);
     expect(parseDemoQuestions("| # | Question |\n| --- | --- |")).toEqual([]);
+    // A run log elsewhere in the file has rows of the same shape; only the questions table counts.
+    const withLog = "| # | Question | Expected verdict | Charged | Source |\n| --- | --- | --- | --- | --- |\n" +
+      "| 1 | What was net income? | `answered` | 0.05 CCD | p.3 |\n\n### 1. Net income\n\n| Run | Audit | Verdict | Settlement |\n" +
+      "| --- | --- | --- | --- |\n| 1 | [#52](https://x/audit/1) | `answered` | [tx](https://x) |";
+    expect(parseDemoQuestions(withLog).map((q) => q.question)).toEqual(["What was net income?"]);
   });
 
   it("are buttons on the page, which links back to the dashboard", async () => {

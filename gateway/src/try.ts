@@ -96,12 +96,25 @@ export function cleanQuestion(raw: string): string {
   return raw.replace(/\s+/g, " ").trim().replace(/^["`\u201c\u201d]+(?=\S)/, "").replace(/(?<=\S)["`\u201c\u201d]+$/, "").trim();
 }
 
-/** The questions table in docs/DEMO-QUESTIONS.md: | # | Question | Expected verdict | Charged | Source |. */
+/**
+ * The questions table in docs/DEMO-QUESTIONS.md: | # | Question | Expected verdict | Charged | Source |.
+ * Only rows of the table under that header count; other tables in the file (run logs) are ignored.
+ */
 export function parseDemoQuestions(markdown: string): DemoQuestion[] {
   const out: DemoQuestion[] = [];
+  let inTable = false;
   for (const line of markdown.split(/\r?\n/)) {
     const cells = line.trim().replace(/^\|/, "").replace(/\|$/, "").split("|").map((c) => c.trim());
-    if (cells.length < 4 || !/^\d+$/.test(cells[0])) continue;
+    if (!line.trim().startsWith("|")) {
+      if (inTable && out.length) break;
+      inTable = false;
+      continue;
+    }
+    if (/^#$/.test(cells[0]) && /^question$/i.test(cells[1] ?? "") && /^expected verdict$/i.test(cells[2] ?? "")) {
+      inTable = true;
+      continue;
+    }
+    if (!inTable || cells.length < 4 || !/^\d+$/.test(cells[0])) continue;
     const expected = /^`([a-z_]+)`$/.exec(cells[2]);
     const question = cleanQuestion(cells[1]);
     if (expected && question) out.push({ question, expected: expected[1], charged: cells[3] });
