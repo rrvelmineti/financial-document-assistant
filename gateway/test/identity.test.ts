@@ -8,7 +8,7 @@ import {
   accountOfInitialCredential, adultDobUpper, buyerBinding, buyerChallenge, factsProved, identityStatements, parseFacts, sellerBinding,
   sellerChallenge, verifyProof,
 } from "../src/identity.js";
-import { LIVE_ORIGIN, LIVE_PAY_TO, realSellerProof, recordedVerifier } from "./fixtures/identity/real.js";
+import { LIVE_BUYER, LIVE_ORIGIN, LIVE_PAY_TO, realBuyerProof, realSellerProof, recordedVerifier } from "./fixtures/identity/real.js";
 import { ACCOUNT, buyerProof, CRED_ID, fakeVerifier, NETWORK, ORIGIN, OTHER_ACCOUNT, OTHER_CRED_ID, sellerProof, TODAY } from "./fixtures/identity/synthetic.js";
 
 const sha = (s: string) => createHash("sha256").update(s).digest("hex");
@@ -167,6 +167,33 @@ describe("the real seller proof (gateway/concordium-proof.json, made on /prove)"
       expect(r.ok).toBe(false);
       expect(r.reason).toMatch(reason);
       expect(v.calls).toHaveLength(0);
+    }
+  });
+});
+
+describe("the real buyer proof (buyer/proofs/demo-buyer.json, made on /prove)", () => {
+  const buyer = (o: Partial<Parameters<typeof verifyProof>[1]> = {}) => ({
+    role: "buyer" as const, network: NETWORK, account: LIVE_BUYER, facts: ["adult"] as const, today: TODAY, ...o,
+  });
+
+  it("is the committed demo buyer proof, and passes every check against the recorded verifier answer", async () => {
+    const committed = JSON.parse(readFileSync(resolve(import.meta.dirname, "../../buyer/proofs/demo-buyer.json"), "utf8"));
+    expect(committed).toEqual(realBuyerProof());
+    const v = recordedVerifier();
+    const r = await verifyProof(realBuyerProof(), { ...buyer(), fetchImpl: v.fetchImpl });
+    expect(r).toMatchObject({ ok: true, facts: ["adult"], issuer: 0, validTo: null, account: LIVE_BUYER });
+    expect(r.checks.every((c) => c.ok)).toBe(true);
+    expect(v.calls).toHaveLength(1);
+  });
+
+  it("is refused for another paying account, or when the ID-document fact is required", async () => {
+    for (const [o, reason] of [
+      [{ account: LIVE_PAY_TO }, /challenge is not sha256/],
+      [{ facts: ["adult", "id-document-valid"] as const }, /does not prove id-document-valid/],
+    ] as const) {
+      const r = await verifyProof(realBuyerProof(), { ...buyer(o), fetchImpl: recordedVerifier().fetchImpl });
+      expect(r.ok).toBe(false);
+      expect(r.reason).toMatch(reason);
     }
   });
 });

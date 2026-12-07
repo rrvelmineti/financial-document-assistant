@@ -7,6 +7,7 @@ import { x402Client } from "@x402/core/client";
 import type { PaymentRequired } from "@x402/core/types";
 import { buyerProofExtension, buyerProofUse, loadBuyerProof } from "../src/buyer-proof.js";
 import { BUYER_PROOF_EXTENSION } from "../src/identity.js";
+import { LIVE_BUYER, realBuyerProof } from "./fixtures/identity/real.js";
 import { ACCOUNT, buyerProof, NETWORK, OTHER_ACCOUNT, sellerProof } from "./fixtures/identity/synthetic.js";
 
 const dir = mkdtempSync(join(tmpdir(), "buyer-proof-"));
@@ -36,6 +37,16 @@ describe("loadBuyerProof", () => {
     expect(loadBuyerProof(ACCOUNT, { BUYER_PROOF_FILE: write("seller.json", sellerProof()) })).toMatchObject({ file: null, reason: expect.stringMatching(/not a buyer proof/) });
     expect(loadBuyerProof(ACCOUNT, { BUYER_PROOF_FILE: write("bad.json", "{oops") })).toMatchObject({ file: null, reason: expect.stringMatching(/could not read/) });
     expect(loadBuyerProof(ACCOUNT, { BUYER_PROOF_FILE: join(dir, "absent.json") })).toMatchObject({ file: null });
+  });
+});
+
+describe("the committed demo buyer proof (proofs/demo-buyer.json)", () => {
+  it("is found by default for the demo buyer, and never attached for another account", () => {
+    const mine = loadBuyerProof(LIVE_BUYER, {});
+    expect(mine.reason).toBeNull();
+    expect(mine.path).toMatch(/proofs[\\/]demo-buyer\.json$/);
+    expect(mine.file).toEqual(realBuyerProof());
+    expect(loadBuyerProof(ACCOUNT, {})).toMatchObject({ file: null, reason: expect.stringMatching(/not to this buyer/) });
   });
 });
 

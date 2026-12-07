@@ -19,6 +19,7 @@ import { MemoryAuditStore, verifyChain } from "../src/audit.js";
 import { buyerProofExtensions } from "../src/buyer-proof.js";
 import { type Config, DEFAULT_TRUSTED_REGISTRY, parseRegistry } from "../src/config.js";
 import { BUYER_PROOF_EXTENSION, type ProofFile } from "../src/identity.js";
+import { LIVE_BUYER, realBuyerProof, recordedVerifier } from "./fixtures/identity/real.js";
 import { ACCOUNT, buyerProof, fakeVerifier, NETWORK, OTHER_ACCOUNT, OTHER_CRED_ID, TODAY } from "./fixtures/identity/synthetic.js";
 
 const SELLER = "3whdieGHx43KKRwQYbC5pAUdmWZ61B7yreNRU9i36MtdCvajR8";
@@ -224,6 +225,32 @@ describe("the MCP tool with REQUIRE_BUYER_PROOF=1", () => {
       expect(row.record).toMatchObject({ buyer_proof: "verified", request: { transport: "mcp" }, payment: { settlement_status: "settled" } });
     } finally {
       await client.close();
+    }
+  });
+});
+
+describe("the real demo buyer proof (buyer/proofs/demo-buyer.json)", () => {
+  it("pays a gateway that requires buyer proofs: verified, settled, recorded as verified (verifier answer recorded)", async () => {
+    const fac = new FakeFacilitator();
+    const store = new MemoryAuditStore();
+    const v = recordedVerifier();
+    const app = createApp({ config: baseConfig, facilitator: fac, audit: store, engineFetch, agentCard: null, badgeFetch: (async () => new Response("{}")) as typeof fetch, prove: { verifierFetch: v.fetchImpl, now: () => TODAY } });
+    const srv = await new Promise<Server>((resolve) => { const x = app.listen(0, () => resolve(x)); });
+    try {
+      const url = `http://127.0.0.1:${(srv.address() as AddressInfo).port}/ask`;
+      const pay = (proof: ProofFile | null, sender: string) =>
+        wrapFetchWithPayment(fetch, new x402Client().register(NETWORK, scheme(sender) as never).registerExtension(attach(proof)).setSpendControls({ allowedAssets: [{ network: NETWORK, asset: "CCD" }] }))(
+          url, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ question: "verified: net income?" }) });
+      const res = await pay(realBuyerProof(), LIVE_BUYER);
+      expect(res.status).toBe(200);
+      const body = await res.json();
+      expect([fac.verified.length, fac.settled.length, v.calls.length]).toEqual([1, 1, 1]);
+      expect((await store.get(body.audit_id))!.record).toMatchObject({ buyer_proof: "verified", payment: { settlement_status: "settled" } }); // (the fake facilitator names its own payer)
+      // the same proof from another paying account is refused, and nothing reaches the facilitator
+      expect(refusalOf(await pay(realBuyerProof(), ACCOUNT))).toBe("buyer_proof_invalid");
+      expect([fac.verified.length, fac.settled.length]).toEqual([1, 1]);
+    } finally {
+      await new Promise<void>((resolve) => srv.close(() => resolve()));
     }
   });
 });

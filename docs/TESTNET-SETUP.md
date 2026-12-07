@@ -187,8 +187,9 @@ Click **Make an adult-only proof instead** and keep `PROOF_FACTS=adult`. With th
 - The audit record says only `buyer_proof: "verified"`, `"missing"` or `"invalid"`; refusals are recorded with
   `settlement_status: "not_attempted"`. `npm run audit:verify` counts them and fails if a refusal was ever charged.
 
-Turn it on only after `buyer/proofs/demo-buyer.json` is committed and deployed: otherwise `/try` and `npm run demo` are
-refused.
+The demo buyer's proof is committed as `buyer/proofs/demo-buyer.json` (adult-only, made 7 December 2026, bound to
+`4LUEAFFdb8ScPkF5A8nbnWuLrrqNDgx7YMYwH7wxWV7pDKEvD4`). Make it again only if the demo buyer account changes. Turn the
+flag on only while that file is committed and deployed: otherwise `/try` and `npm run demo` are refused.
 
 ## 4. Buy (you run the demo)
 
