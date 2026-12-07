@@ -130,6 +130,7 @@ All on Concordium testnet. The [README](../README.md#live-links-testnet) has the
   - a settled payment for a verified answer: [368ef91d…](https://ccdexplorer.io/testnet/transaction/368ef91d02acf63ca971a795de3687df1170e46dc6f61abe946f3e1f66e88c90)
     (from the [7 December run](evidence/judge-demo-2026-12-07.md))
 - **Audit head:** https://verifiedanswers-gateway.onrender.com/audit/head
+- **Try it (no terminal):** [https://verifiedanswers-gateway.onrender.com/try](https://verifiedanswers-gateway.onrender.com/try): pick a question and watch a server-side demo buyer (the same code as `npm run demo`) find agent 1843, check the card hash and badge, pay over x402 through the public `/ask`, and come back charged with a CCDExplorer link or free
 - **Dashboard:** [https://verifiedanswers-gateway.onrender.com/dashboard](https://verifiedanswers-gateway.onrender.com/dashboard): a plain page with the agent (id, live badge status, CCDExplorer links), the price, and the latest 20 audit records (time, question, verdict, charged or free, verifier version, audit hash, settlement on CCDExplorer)
 - **Demo video (3 minutes or less):** not recorded yet. The script is [VIDEO-SCRIPT.md](VIDEO-SCRIPT.md).
 

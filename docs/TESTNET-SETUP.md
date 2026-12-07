@@ -48,6 +48,8 @@ Write down the three addresses. Keep the three keys in a password manager.
    | gateway | `AGENT_ID`, `AGENT_TOKEN_ADDRESS` | leave empty for now |
    | gateway | `DEMO_BUYER_ADDRESS` | buyer address: its audit records are shown in full as public demo data |
    | gateway | `ADMIN_TOKEN` | a long random secret for the operator's view of the audit log (optional) |
+   | gateway | `TRY_BUYER_ADDRESS` | the demo buyer's address, the same as `DEMO_BUYER_ADDRESS`; turns on the "Try it" page (`/try`) |
+   | gateway | `TRY_BUYER_PRIVATE_KEY` | that account's private key (secret). Leave both empty to keep `/try` off |
    | gateway | `TRUSTED_REGISTRY` | optional; defaults to the testnet CIS-8004 registry `ccd:4221332d34e1694168c2a0c0b3fd0f27:12802.0` |
 
    `INTERNAL_API_KEY` and `FACILITATOR_TOKEN` are generated and shared between the services automatically.
@@ -213,6 +215,32 @@ The step exits non-zero if any of these fail. A fault-injected request is never 
 alter anything, the gateway withholds the answer itself. With the switch off, the gateway refuses
 `fault_injection` with HTTP 400, also free. Unset `DEMO_FAULT_INJECTION` (or set it to `0`) after the demo. Over MCP the flag
 is not offered.
+
+### Try it page (`/try`)
+
+`https://<gateway>/try` lets anyone watch a real purchase in a browser. The gateway runs the buyer's own code
+(`buyer/src/purchase.ts`, the same steps as `npm run demo`, compiled at build time to `buyer/dist/src/try-run.js`)
+in a child process with plain `node`, and streams each step to the page: registry search, Agent Card hash against
+the chain, badge, HTTP 402, `payTo` = on-chain `agentWallet`, signature, verifier result, then charged (CCDExplorer
+link) or free, the answer with its official source, and the audit record. The buyer pays the card's public
+`POST /ask` through the facilitator. Afterwards the gateway confirms the paid endpoint was its own public `/ask` and
+that the audit record exists, was written by `/ask` and names the demo buyer as payer.
+
+- **On:** set `TRY_BUYER_ADDRESS` (equal to `DEMO_BUYER_ADDRESS`, so these records are public demo data) and
+  `TRY_BUYER_PRIVATE_KEY` on the gateway. The gateway's build command (in `render.yaml`) also builds the buyer:
+  `npm ci && npm run build && npm ci --prefix ../buyer && npm run build --prefix ../buyer`. If your Blueprint does not
+  sync automatically, set that build command on the gateway service by hand.
+- **Off:** either variable unset, `TRY_BUYER_ADDRESS` different from `DEMO_BUYER_ADDRESS`, or the buyer not built.
+  The page then says it is not enabled, and `POST /try/run` answers 503.
+- **Limits:** one run at a time (409 while one runs), `TRY_RUNS_PER_HOUR` runs per rolling hour across everyone
+  (default 20; 429 after), and "demo paused" when the buyer's balance is below `TRY_MIN_BALANCE_CCD` (default 5).
+  The counter is in memory, so it resets when the gateway restarts.
+- **The key:** passed only in the child's environment (as `BUYER_PRIVATE_KEY`), never on its command line, in a log or
+  on the page; the child's stderr is discarded and its output is checked for the key before it is shown.
+- **Memory:** one run peaks at about 110 MB RSS (heap capped at 128 MB) next to the gateway's ~110 MB, well within a
+  free 512 MB instance.
+- Questions typed on the page are public demo data (shown in full on the dashboard). Each charged run costs the demo
+  buyer 0.05 CCD; fees are sponsored.
 
 ## 5. Check the audit log
 

@@ -82,6 +82,7 @@ The services run on Render's free plan. The first request after 15 quiet minutes
 | What | Link |
 | --- | --- |
 | Gateway | https://verifiedanswers-gateway.onrender.com |
+| **Try it: watch a real paid purchase in your browser, no terminal** (pick a question; every step streams live) | https://verifiedanswers-gateway.onrender.com/try |
 | Dashboard: agent, live badge status, latest 20 answers with charges and CCDExplorer links | https://verifiedanswers-gateway.onrender.com/dashboard |
 | MCP endpoint (tool `ask_verified`; MCP clients POST to it, so a browser shows 405) | https://verifiedanswers-gateway.onrender.com/mcp |
 | Agent Card | https://verifiedanswers-gateway.onrender.com/.well-known/agent-card.json |
@@ -159,6 +160,12 @@ After the five questions, the buyer asks the deficit question again with `fault_
 one figure in the model's answer before the verifier runs. The verifier withholds the invented figure: the answer comes
 back `unverified` and free, the signed transfer is never submitted, and the audit record carries
 `fault_injection: true`. A fault-injected request is never charged, whatever the engine returns.
+
+**Try it in the browser:** [`/try`](https://verifiedanswers-gateway.onrender.com/try) runs the same buyer code as
+`npm run demo` on the server, paying from the public demo account: pick one of the five demo questions (or type
+your own, up to 200 characters) and watch it find agent 1843, match the Agent Card hash to the chain, check the badge,
+get the 402, sign, and come back verified and charged (with the CCDExplorer link) or free. The run goes through the
+public `POST /ask` and the facilitator like any other buyer. It is capped at 20 runs an hour, one at a time.
 
 **Check without running anything:** open the [dashboard](https://verifiedanswers-gateway.onrender.com/dashboard)
 and the [badge check](https://agent-registry-mcp.concordium.com/v1/check-badge/JyP9UrFVDuoLXrDcfXPYK?network=testnet),

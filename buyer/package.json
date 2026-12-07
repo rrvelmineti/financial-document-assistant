@@ -8,6 +8,7 @@
     "node": ">=20"
   },
   "scripts": {
+    "build": "tsc -p tsconfig.json",
     "demo": "tsx src/demo.ts",
     "ask": "tsx src/demo.ts --ask",
     "negative": "tsx src/demo.ts --negative-only",

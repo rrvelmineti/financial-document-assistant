@@ -10,6 +10,8 @@
  *                sees hashes, verdict, charge and transaction; the payer opens its own record with its receipt
  *                (X-VA-Receipt), the operator every record with ADMIN_TOKEN, and the demo buyer's records are public.
  *   GET  /dashboard   a plain HTML page: the agent, its live badge status, its price and the latest audit records.
+ *   GET  /try    the public "Try it" page: a server-side demo buyer (the buyer agent's own code) pays this gateway's
+ *                public POST /ask while the page streams every step (POST /try/run, server-sent events). See try.ts.
  */
 import { randomUUID } from "node:crypto";
 import express, { type Request, type Response } from "express";
@@ -25,6 +27,7 @@ import { type EngineResult, guardFaultInjection } from "./billing.js";
 import type { Config } from "./config.js";
 import { badgeChecker, DASHBOARD_RECORDS, renderDashboard } from "./dashboard.js";
 import { MCP_PATH, MCP_TOOL, mcpRouter } from "./mcp.js";
+import { type TryDeps, tryRouter } from "./try.js";
 
 export const AUDIT_ID_HEADER = "x-va-audit-id";
 export const BILLABLE_HEADER = "x-va-billable";
@@ -38,9 +41,11 @@ export interface AppDeps {
   agentCard?: Buffer | null;
   /** Fetch for Concordium's public badge check on the dashboard. */
   badgeFetch?: typeof fetch;
+  /** The public "Try it" page (GET /try). Omitted: the page is shown as not enabled. */
+  tryIt?: Omit<TryDeps, "config" | "audit">;
 }
 
-export function createApp({ config, facilitator, audit, engineFetch = fetch, agentCard = null, badgeFetch = fetch }: AppDeps) {
+export function createApp({ config, facilitator, audit, engineFetch = fetch, agentCard = null, badgeFetch = fetch, tryIt = { tryConfig: null } }: AppDeps) {
   const pending = new Map<string, { draft: Draft; receiptSha256: string; timer: NodeJS.Timeout }>();
   const accessOf = (req: Request) =>
     accessFrom({ authorization: req.header("authorization"), receipt: req.header(RECEIPT_HEADER) }, config);
@@ -125,6 +130,7 @@ export function createApp({ config, facilitator, audit, engineFetch = fetch, age
       agent_token_address: config.agentTokenAddress || null,
       audit_head: `${config.publicUrl}/audit/head`,
       dashboard: `${config.publicUrl}/dashboard`,
+      try_it: `${config.publicUrl}/try`,
     });
   });
 
@@ -199,6 +205,9 @@ export function createApp({ config, facilitator, audit, engineFetch = fetch, age
     res.setHeader("Cache-Control", "no-store");
     res.json(viewOf(row, accessOf(req)));
   });
+
+  // The "Try it" page: a server-side demo buyer pays this gateway's public POST /ask (see try.ts).
+  app.use(tryRouter({ ...tryIt, config, audit }));
 
   // The MCP route takes its payment inside the tool call (x402 MCP transport), so it sits before the HTTP 402 middleware.
   app.use(mcpRouter({ config, facilitator, audit, engineFetch }));

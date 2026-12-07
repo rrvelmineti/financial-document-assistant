@@ -82,6 +82,8 @@ export interface TrustReport {
   /** The card's paid MCP endpoint (services entry named "MCP"), if it advertises one. */
   mcpEndpoint?: string | null;
   agentWallet: string | null;
+  /** SHA-256 of the card served at agent_uri (null when none could be fetched). */
+  cardSha256?: string | null;
 }
 
 let rpcId = 0;
@@ -146,7 +148,7 @@ export function assessTrust(agent: AgentRecord, cardBytes: Uint8Array | null, ba
   const mcpService = (card?.services ?? []).find((s: any) => typeof s?.name === "string" && s.name.toLowerCase() === "mcp")?.endpoint;
   const mcpEndpoint = typeof mcpService === "string" && /^https?:\/\//.test(mcpService) ? mcpService : null;
 
-  return { ok: checks.every((c) => c.ok), checks, card, endpoint: x402, mcpEndpoint, agentWallet: wallet };
+  return { ok: checks.every((c) => c.ok), checks, card, endpoint: x402, mcpEndpoint, agentWallet: wallet, cardSha256: hash };
 }
 
 /** The agent's on-chain record, from the registry indexer only (the seller is not contacted). */

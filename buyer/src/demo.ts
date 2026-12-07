@@ -23,26 +23,16 @@
  * CCD_SUBMIT=wallet-proxy to read the nonce and balances over HTTPS instead of gRPC on port 20000.
  */
 import { decodePaymentResponseHeader } from "@x402/fetch";
-import { getExplorerTxUrl } from "@x402/concordium";
-import { fetchOwnRecord, ownRecordVerdict } from "./audit.js";
+import { fetchOwnRecord } from "./audit.js";
 import { faultOutcome, parseDemoArgs } from "./fault.js";
 import { startFakeSeller, hijack } from "./fake-seller.js";
 import { citationLines, verificationLine } from "./format.js";
 import { countingSigner, knownSellers, type Limits, type Offer, offerPrice, PaymentRefused, payingFetch } from "./pay.js";
-import {
-  type AgentRecord, assertRegistryOn, findSellerByEndpoint, lookupAgent, type RegisteredSeller, searchAgents, TESTNET_CAIP2, tokenAddressOf, verifyAgent,
-} from "./registry.js";
+import { askOne, discover, type Emit, makeWaker, payEvents, trustEvent, trustSeller } from "./purchase.js";
+import { DEMO_QUESTIONS } from "./questions.js";
+import { assertRegistryOn, findSellerByEndpoint, type RegisteredSeller, TESTNET_CAIP2 } from "./registry.js";
 import { balanceReader, buyerAccount, ccd } from "./wallet.js";
-import { servicesToWake, wakeServices, warmupTimeoutMs } from "./warmup.js";
-
-// Stable under the strict verifier: four verified, one not in the documents (docs/DEMO-QUESTIONS.md).
-const DEMO_QUESTIONS = [
-  "What was the U.S. government's budget deficit for fiscal year 2025?",
-  "What were the U.S. government's gross costs in FY 2025?",
-  "What was the debt-to-GDP ratio at the end of FY 2025?",
-  "How many federal consolidation entities provided financial information for the FY 2025 Financial Report?",
-  "What was Apple's total revenue in fiscal year 2025?",
-];
+import { warmupTimeoutMs } from "./warmup.js";
 
 const bold = (s: string) => `\x1b[1m${s}\x1b[0m`;
 const green = (s: string) => `\x1b[32m${s}\x1b[0m`;
@@ -56,68 +46,62 @@ const { negative, negativeOnly, fault, ask } = parseDemoArgs(process.argv.slice(
 /** The impostor's account in the negative test. Never paid: the buyer refuses before signing. */
 const IMPOSTOR = process.env.IMPOSTOR_ADDRESS || "4nkWEqH5534jL4LkSQAuL6zZdZugaU171DXqVvWB7uHbecuYS6";
 const questions = ask !== null ? [ask] : DEMO_QUESTIONS;
+const micro = (s: string | null) => (s === null ? null : BigInt(s));
 
-/** Candidate sellers from the registry alone: nothing is fetched from the seller yet. */
-async function discover(): Promise<{ given: boolean; candidates: Array<{ tokenAddress: string; agent: AgentRecord }> }> {
-  const given = process.env.AGENT_TOKEN_ADDRESS?.trim();
-  const tokens: string[] = [];
-  if (given) tokens.push(given);
-  else {
-    const query = process.env.AGENT_QUERY || "verifiedanswers";
-    const agents = await searchAgents(query);
-    console.log(`   search_agents("${query}") on testnet: ${agents.length} active match(es)`);
-    for (const a of agents) tokens.push(await tokenAddressOf(a));
+/** The console narration of the shared purchase steps (buyer/src/purchase.ts). */
+const narrate: Emit = (e) => {
+  switch (e.type) {
+    case "search":
+      return console.log(`   search_agents("${e.query}") on testnet: ${e.matches} active match(es)`);
+    case "candidate":
+      return console.log(`   candidate token ${e.agentId} (${e.tokenAddress}) at ${e.agentUri}`);
+    case "wake_missing":
+      return console.log(dim(`   cannot derive ${e.missing.join(" and ")} from ${e.url}; set them to wake those services too`));
+    case "wake_start":
+      return console.log(dim(`   GET /health on ${e.services.join(", ")}; waiting up to ${e.seconds} s (free services sleep after 15 min)`));
+    case "wake_ready":
+      return console.log(`   ${green("✓")} ${e.service} awake ${dim(`after ${e.seconds.toFixed(1)} s: ${e.url}`)}`);
+    case "skip":
+      return console.log(dim(e.reason === "wake" ? `   token ${e.agentId}: services did not wake; trying the next candidate` : `   token ${e.agentId} failed the trust checks; trying the next candidate`));
+    case "trust":
+      for (const c of e.checks) console.log(`   ${c.ok ? green("✓") : red("✗")} ${c.name} ${dim(c.detail)}`);
+      return;
+    case "offer":
+      return console.log(dim(`   x402 offer: ${e.price} to ${e.payTo} on ${e.network}; signing a sponsored transfer (not submitted by us)`));
+    case "vetted":
+    case "signed":
+      return;
+    case "question":
+      return console.log(`\n   ${bold("Q:")} ${e.question}`);
+    case "refused":
+      return console.log(red(`   ${e.reason}`));
+    case "http_error":
+      return console.log(red(`   HTTP ${e.status}: ${e.error}`));
+    case "answer": {
+      if (e.answer && e.status === "answered") console.log(`   ${bold("A:")} ${e.answer}`);
+      else console.log(`   ${bold("A:")} ${e.status === "unverified" ? "(withheld)" : e.answer ?? "(none)"} ${dim(e.reason ?? "")}`);
+      for (const c of e.citations) for (const line of citationLines(c)) console.log(dim(`      ${line}`));
+      if (e.verification) console.log(dim(`   ${verificationLine(e.verification)}`));
+      console.log(`   verdict: ${e.status}; ${e.billable ? green("CHARGED") : green("FREE")} ${dim(e.billingReason)}`);
+      if (e.transaction) console.log(`   settlement: ${e.explorerUrl ?? e.transaction}`);
+      else console.log(dim("   settlement: none — our signed transaction was never submitted"));
+      const [before, after] = [micro(e.balanceBefore), micro(e.balanceAfter)];
+      if (before !== null && after !== null) console.log(`   balance: ${ccd(before)} → ${ccd(after)} (${after === before ? "unchanged" : `-${ccd(before - after)}`})`);
+      return;
+    }
+    case "audit": {
+      const own = e.check;
+      const marks = `hash ${own.intact ? "✓" : "✗"}${own.committed === null ? "" : ` commitment ${own.committed ? "✓" : "✗"}`}`;
+      return console.log(
+        `   audit: ${e.auditUrl} #${own.seq} ${e.ok ? green(marks) : red(`MISMATCH: ${e.problems.join("; ")}`)} ` +
+          dim(`(${own.settlement_status}; opened with our receipt as ${own.visibility}; the public sees only hashes, verdict and charge)`),
+      );
+    }
   }
-  const candidates = [];
-  for (const tokenAddress of tokens) {
-    const agent = await lookupAgent(tokenAddress);
-    console.log(`   candidate token ${agent.token_id} (${tokenAddress}) at ${agent.agent_uri}`);
-    candidates.push({ tokenAddress, agent });
-  }
-  if (!candidates.length) throw new Error("No VerifiedAnswers agent found in the registry.");
-  return { given: Boolean(given), candidates };
-}
+};
 
 const warmupMs = warmupTimeoutMs();
-const awake = new Set<string>();
-
-/**
- * Call /health on the gateway, engine and facilitator behind `url` and wait until all three answer
- * (up to WARMUP_SECONDS). Free Render services sleep after 15 minutes and take ~50 s to wake, longer than
- * is safe inside an x402 payment's validity window, so this runs before the 402 is requested or anything signed.
- */
-async function wake(url: string) {
-  if (warmupMs === 0) return;
-  const { services, missing } = servicesToWake(url);
-  const todo = services.filter((s) => !awake.has(s.url));
-  if (!todo.length) return;
-  if (missing.length) console.log(dim(`   cannot derive ${missing.join(" and ")} from ${url}; set them to wake those services too`));
-  console.log(dim(`   GET /health on ${todo.map((s) => s.name).join(", ")}; waiting up to ${warmupMs / 1000} s (free services sleep after 15 min)`));
-  await wakeServices(todo, {
-    timeoutMs: warmupMs,
-    onReady: (s, ms) => console.log(`   ${green("✓")} ${s.name} awake ${dim(`after ${(ms / 1000).toFixed(1)} s: ${s.url}`)}`),
-  });
-  for (const s of todo) awake.add(s.url);
-}
-
-/** The first candidate that passes every trust check (or the one named in AGENT_TOKEN_ADDRESS). */
-async function trustSeller(given: boolean, candidates: Array<{ tokenAddress: string; agent: AgentRecord }>): Promise<RegisteredSeller> {
-  let wakeError: unknown = null;
-  for (const { tokenAddress, agent } of candidates) {
-    try {
-      if (agent.agent_uri) await wake(agent.agent_uri); // a no-op for services already awake
-    } catch (error) {
-      if (given) throw error;
-      wakeError = error;
-      console.log(dim(`   token ${agent.token_id}: services did not wake; trying the next candidate`));
-      continue;
-    }
-    const { report } = await verifyAgent(tokenAddress, fetch, agent);
-    if (report.ok || given) return { tokenAddress, agent, report };
-    console.log(dim(`   token ${agent.token_id} failed the trust checks; trying the next candidate`));
-  }
-  throw wakeError ?? new Error("No trustworthy VerifiedAnswers agent found in the registry.");
-}
+const wake = makeWaker(warmupMs, narrate);
 
 async function main() {
   assertRegistryOn(network);
@@ -126,15 +110,15 @@ async function main() {
   const limits: Limits = { network, asset: "CCD", maxAmount };
 
   if (negativeOnly) {
-    const { given, candidates } = await discover();
+    const { given, candidates } = await discover(process.env, narrate);
     if (candidates[0].agent.agent_uri && warmupMs) await wake(candidates[0].agent.agent_uri);
-    const seller = await trustSeller(given, candidates);
+    const seller = await trustSeller(given, candidates, wake, narrate);
     if (!seller.report.ok) throw new Error(`Agent ${seller.agent.token_id} failed the trust checks; the negative test needs a trusted agent.`);
     return void (await negativeTest(account, balance, limits, seller, 6));
   }
 
   step(1, "Discover the seller in the Concordium Agent Registry (CIS-8004, via the hosted MCP)");
-  const { given, candidates } = await discover();
+  const { given, candidates } = await discover(process.env, narrate);
 
   step(2, "Wake the seller's gateway, engine and facilitator before anything is signed");
   const first = candidates[0].agent.agent_uri;
@@ -150,9 +134,9 @@ async function main() {
   }
 
   step(3, `Check the "Verified by Concordium" badge before paying anyone`);
-  const seller = await trustSeller(given, candidates);
+  const seller = await trustSeller(given, candidates, wake, narrate);
   const { tokenAddress, report } = seller;
-  for (const c of report.checks) console.log(`   ${c.ok ? green("✓") : red("✗")} ${c.name} ${dim(c.detail)}`);
+  narrate(trustEvent(seller));
   if (!report.ok) {
     console.log(red("\n   Not trusted: refusing to pay this agent."));
     process.exit(1);
@@ -160,10 +144,7 @@ async function main() {
   console.log(green(`   Trusted. Badge: https://agent-registry-mcp.concordium.com/v1/check-badge/${tokenAddress}?network=testnet`));
 
   // Pays only the endpoint verified above, only to its on-chain agentWallet; anything else is refused before signing.
-  const pay = payingFetch(account, limits, knownSellers(seller), {
-    onOffer: (offer: Offer) =>
-      console.log(dim(`   x402 offer: ${offerPrice(offer)} to ${offer.payTo} on ${offer.network}; signing a sponsored transfer (not submitted by us)`)),
-  });
+  const pay = payingFetch(account, limits, knownSellers(seller), payEvents(narrate));
 
   await wake(report.endpoint!); // the paid endpoint's services, in case they differ from the card's host
 
@@ -173,43 +154,7 @@ async function main() {
 
   let paid = 0n;
   for (const question of questions) {
-    console.log(`\n   ${bold("Q:")} ${question}`);
-    const before = await balance(account.address);
-    const res = await pay(report.endpoint!, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ question }) }).catch((error) => {
-      if (!(error instanceof PaymentRefused)) throw error;
-      console.log(red(`   ${error.message}`));
-      return null;
-    });
-    if (!res) continue;
-    const body = (await res.json().catch(() => ({}))) as any;
-    if (!res.ok) {
-      console.log(red(`   HTTP ${res.status}: ${body.error ?? JSON.stringify(body)}`));
-      continue;
-    }
-    const receipt = res.headers.get("payment-response") ? decodePaymentResponseHeader(res.headers.get("payment-response")!) : null;
-    const after = await balance(account.address);
-
-    if (body.answer && body.status === "answered") console.log(`   ${bold("A:")} ${body.answer}`);
-    else console.log(`   ${bold("A:")} ${body.status === "unverified" ? "(withheld)" : body.answer ?? "(none)"} ${dim(body.reason ?? "")}`);
-    for (const c of body.citations ?? []) for (const line of citationLines(c)) console.log(dim(`      ${line}`));
-    if (body.verification) console.log(dim(`   ${verificationLine(body.verification)}`));
-    console.log(`   verdict: ${body.status}; ${body.billable ? green("CHARGED") : green("FREE")} ${dim(body.billing_reason)}`);
-    if (receipt?.transaction) {
-      console.log(`   settlement: ${getExplorerTxUrl(network as `${string}:${string}`, receipt.transaction) ?? receipt.transaction}`);
-      paid += BigInt(body.charge?.amount ?? 0);
-    } else console.log(dim("   settlement: none — our signed transaction was never submitted"));
-    if (before !== null && after !== null) console.log(`   balance: ${ccd(before)} → ${ccd(after)} (${after === before ? "unchanged" : `-${ccd(before - after)}`})`);
-
-    // Private by default: the receipt_token opens our own record, which we check (hash, commitment, transaction).
-    const own = await fetchOwnRecord(body.audit_url, body.receipt_token);
-    if (own) {
-      const { ok, problems } = ownRecordVerdict(own, { transaction: receipt?.transaction ?? "", question });
-      const marks = `hash ${own.intact ? "✓" : "✗"}${own.committed === null ? "" : ` commitment ${own.committed ? "✓" : "✗"}`}`;
-      console.log(
-        `   audit: ${body.audit_url} #${own.seq} ${ok ? green(marks) : red(`MISMATCH: ${problems.join("; ")}`)} ` +
-          dim(`(${own.settlement_status}; opened with our receipt as ${own.visibility}; the public sees only hashes, verdict and charge)`),
-      );
-    }
+    paid += (await askOne(question, { pay, balance, address: account.address, network, endpoint: report.endpoint! }, narrate)).paid;
   }
 
   step(5, "Summary");

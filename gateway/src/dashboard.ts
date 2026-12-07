@@ -80,7 +80,7 @@ export interface DashboardData {
   head: { seq: number; record_hash: string } | null;
 }
 
-const esc = (value: unknown) =>
+export const esc = (value: unknown) =>
   String(value ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]!);
 
 /** "50000" microCCD -> "0.05 CCD"; other assets as given. */
@@ -260,6 +260,7 @@ footer { margin: 24px 0 8px; font-size: .85em; }
 <main>
 <h1>VerifiedAnswers</h1>
 <p class="muted">Verified answers about public US financial reports, sold over x402 on Concordium ${esc(net)}. Buyers pay only when every quote and figure checks out.</p>
+<p><a class="try" href="${esc(`${d.publicUrl}/try`)}"><strong>Try it:</strong> watch a real paid purchase, no terminal needed →</a></p>
 
 <div class="cards">
 <section class="card" aria-label="Agent">

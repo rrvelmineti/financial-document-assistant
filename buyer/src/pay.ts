@@ -109,6 +109,8 @@ export interface PayOptions {
   onOffer?: (offer: Offer, endpoint: string) => void;
   /** Called with what the registry says serves the endpoint (null: nothing registered). */
   onSeller?: (seller: RegisteredSeller | null, endpoint: string) => void;
+  /** Called when an offer passed every rule, just before the buyer's key signs it. */
+  onVetted?: (offer: Offer, endpoint: string, seller: RegisteredSeller) => void;
   /** The fetch that carries the paid request (tests and the demo's hijack case route it elsewhere). */
   fetchImpl?: typeof fetch;
   /** Replaces the Concordium exact scheme (tests only). */
@@ -120,7 +122,7 @@ export interface PayOptions {
  * before the buyer's signer is asked for anything.
  */
 export function payingFetch(account: { address: string; signer: AccountSigner }, limits: Limits, lookup: SellerLookup, options: PayOptions = {}) {
-  const { onOffer, onSeller, fetchImpl = fetch } = options;
+  const { onOffer, onSeller, onVetted, fetchImpl = fetch } = options;
   let scheme = options.scheme;
   if (!scheme) {
     const concordium = new ExactConcordiumScheme({ accountAddress: AccountAddress.fromBase58(account.address), signer: account.signer });
@@ -137,7 +139,10 @@ export function payingFetch(account: { address: string; signer: AccountSigner },
         const seller = await lookup(endpoint);
         onSeller?.(seller, endpoint);
         const reason = vetOffer(offer, endpoint, seller, limits);
-        if (!reason) return undefined;
+        if (!reason) {
+          onVetted?.(offer, endpoint, seller!);
+          return undefined;
+        }
         refusal = new PaymentRefused(reason, offer);
         return { abort: true, reason };
       });

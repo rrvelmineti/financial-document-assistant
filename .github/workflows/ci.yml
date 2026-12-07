@@ -87,12 +87,16 @@ jobs:
         with:
           node-version: 22
           cache: npm
-          cache-dependency-path: ${{ matrix.package }}/package-lock.json
+          cache-dependency-path: |
+            ${{ matrix.package }}/package-lock.json
+            buyer/package-lock.json
       - run: npm ci
       - run: npm run typecheck
+      - name: Build the buyer (the gateway's /try tests run it end to end)
+        if: matrix.package == 'gateway'
+        run: npm ci --prefix ../buyer && npm run build --prefix ../buyer
       - run: npm test
-      - if: matrix.package != 'buyer'
-        run: npm run build
+      - run: npm run build
 
   frontend:
     name: Frontend (tests, type check, build)

@@ -78,7 +78,8 @@ services:
     runtime: node
     plan: free
     rootDir: gateway
-    buildCommand: npm ci && npm run build
+    # The buyer is compiled too: the public "Try it" page (GET /try) runs it with plain node (buyer/dist/src/try-run.js).
+    buildCommand: npm ci && npm run build && npm ci --prefix ../buyer && npm run build --prefix ../buyer
     startCommand: npm start
     healthCheckPath: /health
     envVars:
@@ -120,3 +121,12 @@ services:
         sync: false
       - key: DEMO_FAULT_INJECTION      # "1" only for the labelled fault-injection demo (also on the engine); unset = off
         sync: false
+      # The public "Try it" page (GET /try): a server-side demo buyer pays this gateway's public /ask. Both unset = page off.
+      - key: TRY_BUYER_ADDRESS         # must equal DEMO_BUYER_ADDRESS (its records are public demo data)
+        sync: false
+      - key: TRY_BUYER_PRIVATE_KEY     # that account's key (secret; only ever passed to the demo buyer's process)
+        sync: false
+      - key: TRY_RUNS_PER_HOUR         # global cap, one run at a time
+        value: "20"
+      - key: TRY_MIN_BALANCE_CCD       # below this the page shows "demo paused"
+        value: "5"

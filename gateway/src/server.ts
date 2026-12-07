@@ -3,6 +3,7 @@ import { HTTPFacilitatorClient } from "@x402/core/server";
 import { createApp } from "./app.js";
 import { type AuditStore, MemoryAuditStore, PgAuditStore, sha256Hex } from "./audit.js";
 import { loadConfig } from "./config.js";
+import { loadTryConfig } from "./try.js";
 
 const config = loadConfig();
 
@@ -25,7 +26,8 @@ const facilitator = new HTTPFacilitatorClient({
   }),
 });
 
-const app = createApp({ config, facilitator, audit, agentCard });
+const tryConfig = loadTryConfig();
+const app = createApp({ config, facilitator, audit, agentCard, tryIt: { tryConfig } });
 const server = app.listen(config.port, () => {
   console.log(`[gateway] VerifiedAnswers on :${config.port} (${config.network}), ${config.priceAmount} ${config.priceAsset} per verified answer, payTo ${config.sellerAddress}`);
 });
