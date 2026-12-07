@@ -21,13 +21,19 @@ If the check fails, or the documents don't hold the answer, the buyer pays nothi
 2. **Trust.** The buyer fetches the seller's Agent Card. It checks that the card's SHA-256 matches the hash
    pinned on chain, that the Verified by Concordium badge is valid, and that the agent is active. It will only
    pay the `agentWallet` registered on chain.
-3. **Sign.** The gateway answers `402 Payment Required` (x402, Concordium `exact` scheme, 0.05 CCD). The buyer
+3. **Prove identity, both ways, in zero knowledge.** The buyer fetches the seller's Concordium Web3 ID proof
+   (`/.well-known/concordium-proof.json`) and has Concordium's testnet verifier check it: the owner of the payTo
+   account is 18 or over, the proof is bound to this gateway and this payTo, and its credential is the payTo
+   account's. No proof, no payment. In the other direction, the gateway's 402 asks for the buyer's proof (x402
+   extension `concordium-buyer-proof`), and checks it the same way before anything is verified or settled. No
+   personal attribute is revealed on either side: only range proofs.
+4. **Sign.** The gateway answers `402 Payment Required` (x402, Concordium `exact` scheme, 0.05 CCD). The buyer
    signs a sponsored transfer, so it needs no CCD for fees. The seller's facilitator verifies the signature,
    amount, recipient and balance before any work starts.
-4. **Answer and check.** The engine answers from public US government financial reports. A deterministic
+5. **Answer and check.** The engine answers from public US government financial reports. A deterministic
    verifier checks that every quote appears word for word on the cited page and every figure appears in a
    cited quote.
-5. **Settle or skip.** Verified: the facilitator settles the payment on chain. Withheld or not found: settlement
+6. **Settle or skip.** Verified: the facilitator settles the payment on chain. Withheld or not found: settlement
    is skipped and the signed transfer is never submitted. Either way, the answer gets a hash-chained audit
    record.
 
@@ -40,13 +46,17 @@ sequenceDiagram
     participant F as Facilitator (sponsor)
     participant E as Engine and verifier
     participant C as Concordium testnet
+    participant V as Concordium Web3 ID verifier
 
     B->>R: search_agents, agent_by_token_address, check_badge
     R-->>B: agent 1843: card URL, pinned hash, agentWallet, badge_valid
     B->>G: GET Agent Card, compare SHA-256 with the pinned hash
+    B->>G: GET /.well-known/concordium-proof.json
+    B->>V: verify the seller's ZK proof (adult, bound to origin and payTo)
     B->>G: POST /ask (no payment)
-    G-->>B: 402: 0.05 CCD to agentWallet
-    B->>G: POST /ask with a signed sponsored transfer
+    G-->>B: 402: 0.05 CCD to agentWallet, buyer proof required (adult)
+    B->>G: POST /ask with a signed sponsored transfer and the buyer's ZK proof
+    G->>V: verify the buyer's ZK proof (bound to the paying account)
     G->>F: verify payment
     G->>E: question
     E-->>G: answer and verifier result
@@ -70,7 +80,7 @@ sequenceDiagram
 | **Sponsored transactions** | Every payment is a V1 sponsored transfer. The facilitator pays the fee, but only for payments to our seller, in CCD, under a cap. | [`facilitator/src/app.ts`](facilitator/src/app.ts) (`policyViolation`), [`buyer/src/wallet.ts`](buyer/src/wallet.ts) |
 | **Hosted registry MCP** | All registry transactions are built with its `build_*` tools and signed locally. The buyer uses `search_agents`, `agent_by_token_address` and `check_badge`. | [`.mcp.json`](.mcp.json), [`gateway/scripts/lib.ts`](gateway/scripts/lib.ts), [`buyer/src/registry.ts`](buyer/src/registry.ts) |
 | **Paid MCP tool** | The same pay-on-verify service as the MCP tool `ask_verified`, over the x402 MCP transport. | [`gateway/src/mcp.ts`](gateway/src/mcp.ts), [`buyer/src/mcp-ask.ts`](buyer/src/mcp-ask.ts) |
-| **Identity layer** | Seller, buyer and sponsor are identity-backed Concordium accounts (every Concordium account is), so money goes to an identified party. No identity proof is requested or checked per request. Each audit record names the paying account. | [`gateway/src/audit.ts`](gateway/src/audit.ts) (`payment.payer`) |
+| **Identity layer: zero-knowledge identity proofs (Concordium Web3 ID)** | ZK identity proofs are checked per request, both ways, with Concordium's hosted testnet verifier. The seller publishes a proof that the payTo account's owner is 18 or over; the buyer checks it before signing. The gateway requires the same of the buyer (`REQUIRE_BUYER_PROOF=1`, live) before the facilitator verifies or settles. Proofs are made on our `/prove` page with the Concordium Wallet for Web, bound to their use (x402 issue #4182: origin and payTo, or the paying account), and reveal nothing. The audit record stores only `buyer_proof: verified`. | [`gateway/src/identity.ts`](gateway/src/identity.ts), [`gateway/src/prove.ts`](gateway/src/prove.ts), [`gateway/src/buyer-proof.ts`](gateway/src/buyer-proof.ts), [`buyer/src/seller-identity.ts`](buyer/src/seller-identity.ts), [`buyer/src/buyer-proof.ts`](buyer/src/buyer-proof.ts) |
 
 The billing rule is one function: [`isBillable`](gateway/src/billing.ts) charges only when the status is
 `answered` and no citation was rejected. The verifier is [`backend/app/answer.py`](backend/app/answer.py).
@@ -105,6 +115,7 @@ Agent id `1843`, token address `JyP9UrFVDuoLXrDcfXPYK`, registry contract `<1280
 | Paid answer over HTTP: US budget deficit FY2025 | [`071efd75…`](https://ccdexplorer.io/testnet/transaction/071efd7573e18865035865cf3bd89faa328da11f02c74adc60245725e1876e66) |
 | Paid answer over MCP: US budget deficit FY2025 | [`610cb845…`](https://ccdexplorer.io/testnet/transaction/610cb845ece25ce92b60e425a44c3e97df2ebf6bbd408ea65aad5fdcf64b452b) |
 | Latest `npm run demo` (7 Dec): budget deficit, first of four paid answers | [`368ef91d…`](https://ccdexplorer.io/testnet/transaction/368ef91d02acf63ca971a795de3687df1170e46dc6f61abe946f3e1f66e88c90) |
+| Paid answer with both identity proofs checked (seller proof, then the buyer's proof required by the gateway): budget deficit, 7 Dec ([audit #78](https://verifiedanswers-gateway.onrender.com/audit/89d82fca-dea0-4343-aa09-151a2c0e3ff3), `buyer_proof: verified`) | [`48a7526d…`](https://ccdexplorer.io/testnet/transaction/48a7526dedc7c4ed05fb6bbc845b7844f5de0800b85721d2d619899a2100aa38) |
 | Paid answer over HTTP: debt-to-GDP FY2025 | [`d5fa6eb5…`](https://ccdexplorer.io/testnet/transaction/d5fa6eb5f15e8cc7c2cbd501e350cc0065be29aafff0fcabb6d2754918ac7f35) |
 
 Free answers have no transaction: the signed transfer was never submitted and the buyer's balance did not change.
@@ -137,8 +148,10 @@ export CCD_SUBMIT=wallet-proxy   # only if outbound gRPC port 20000 is blocked
 npm run demo
 ```
 
-Finds agent 1843 in the registry, prints every trust check, then asks the five
-[demo questions](docs/DEMO-QUESTIONS.md) over HTTP. Four are verified and charged 0.05 CCD each, with a
+Finds agent 1843 in the registry, prints every trust check, checks the seller's zero-knowledge identity proof with
+Concordium's verifier, then asks the five
+[demo questions](docs/DEMO-QUESTIONS.md) over HTTP, attaching the demo buyer's own proof
+([`buyer/proofs/demo-buyer.json`](buyer/proofs/demo-buyer.json)) because the gateway requires it. Four are verified and charged 0.05 CCD each, with a
 CCDExplorer link and the balance drop. The Apple question is not in the documents and is free; the balance is
 unchanged. The buyer opens each answer's audit record with the receipt token from its paid response, re-hashes it,
 checks the commitment to its private part, and matches it to its receipt.
@@ -153,8 +166,10 @@ The same purchase as an MCP client: tool `ask_verified` at `/mcp`, one charged a
 npm run demo -- --negative
 ```
 
-Adds two fake sellers: one not in the registry, and an impostor that asks to be paid to another account. The
-buyer refuses both before signing anything.
+Adds three fake sellers: one not in the registry, an impostor that asks to be paid to another account, and one at
+the right payTo with no identity proof. The buyer refuses all three before signing anything. Then the other
+direction: the buyer pays the real gateway without its own proof, and the gateway refuses with
+`buyer_proof_required` before verify or settle; the balance is unchanged.
 
 ```bash
 npm run demo -- --fault
@@ -169,7 +184,7 @@ back `unverified` and free, the signed transfer is never submitted, and the audi
 **Try it in the browser:** [`/try`](https://verifiedanswers-gateway.onrender.com/try) runs the same buyer code as
 `npm run demo` on the server, paying from the public demo account: pick one of the five demo questions (or type
 your own, up to 200 characters) and watch it find agent 1843, match the Agent Card hash to the chain, check the badge,
-get the 402, sign, and come back verified and charged (with the CCDExplorer link) or free. The run goes through the
+check the seller's identity proof, get the 402, attach the demo buyer's proof, sign, and come back verified and charged (with the CCDExplorer link) or free. The run goes through the
 public `POST /ask` and the facilitator like any other buyer. It is capped at 20 runs an hour, one at a time.
 
 **Check without running anything:** open the [dashboard](https://verifiedanswers-gateway.onrender.com/dashboard)
@@ -208,10 +223,21 @@ anchors record #45 ([transaction](https://ccdexplorer.io/testnet/transaction/042
   demo buyer's records (public demo data), to the payer with its receipt token, and to the operator. The hashed
   record commits to the private part, so anyone can still verify the whole chain. The gap: a charged answer's
   transaction on CCDExplorer shows the payer's account, as every on-chain transfer does.
+- **Identity proofs trust Concordium's hosted verifier.** It checks the zero-knowledge proofs and that the
+  credential exists and is active; we check the binding, the issuer, the facts and the account ourselves. A
+  production buyer or seller would run its own verifier. If the verifier cannot be reached, the check fails closed.
+- **A proof is account-bound, not per request.** The buyer's proof is bound to its account, so it is useless for any
+  other payer, but the same file is attached to every payment until it is remade. The binding is the x402 issue
+  #4182 scheme; per-request challenges need the newer Verify and Access (V1) flow, which needs a self-hosted
+  verifier.
+- **Adult only.** Both test identities have no ID-document expiry date, so both live proofs show only "18 or over".
+  `PROOF_FACTS=adult,id-document-valid` adds "ID document valid for 90 more days" for identities that have one.
+- **The credential must be the account's first.** We map a credential to its account as sha256(credential id),
+  which holds for an account's initial credential (the usual case); other credentials need a node lookup.
 - **0.05 CCD is a testnet demo price.** Settling one payment costs the sponsor about 6.84 CCD in fees
   ([unit economics](docs/PATH-TO-PRODUCTION.md#5-unit-economics)).
-- **A free answer still costs us a model call.** Verifying the payment first limits this to funded, identified
-  accounts.
+- **A free answer still costs us a model call.** Verifying the payment and the buyer's identity proof first limits
+  this to funded accounts whose owners proved they are adults.
 
 ## More
 

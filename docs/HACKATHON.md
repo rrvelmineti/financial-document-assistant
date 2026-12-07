@@ -60,7 +60,10 @@ stateless) through the x402 MCP transport (`@x402/mcp`), with the same Concordiu
    - the agent is `Active`
 4. **Refuses to sign any payment whose `payTo` is not the on-chain `agentWallet`.**
 
-Every Concordium account comes from an identity verified by an identity provider. So the money goes to an identified party, without the buyer learning who that party is. This is a property of the accounts: no identity proof is requested or checked per request.
+**Zero-knowledge identity proofs, checked per request, both ways.** Every Concordium account comes from an identity verified by an identity provider; Concordium Web3 ID lets the account's owner prove facts about that identity without revealing it.
+- The seller publishes a proof at `/.well-known/concordium-proof.json`: the owner of the payTo account is 18 or over. It is bound to this gateway's origin and payTo (`sha256("concordium-x402-seller-proof:v1|<network>|<origin>|<payTo>")`, the binding proposed in x402 issue #4182). Before signing, the buyer has Concordium's hosted testnet verifier check it, and checks the binding, the identity provider, the facts and that the credential belongs to the payTo account. Missing or invalid: `seller_identity_not_verified`, nothing signed.
+- The gateway asks the same of the buyer. Its 402 declares the `concordium-buyer-proof` extension, and the buyer attaches its proof, bound to its own account. An `onBeforeVerify` hook checks it before the facilitator verifies or settles: no proof is `buyer_proof_required`, any failed check is `buyer_proof_invalid`, and the buyer pays nothing. Live with `REQUIRE_BUYER_PROOF=1`.
+- Proofs are made on the gateway's `/prove` page with the Concordium Wallet for Web. Only range proofs are used: no name, date of birth or nationality is revealed, and the audit record stores only `buyer_proof: verified`, `missing` or `invalid`.
 
 **An audit log you can check.**
 - Every request to the paid route appends one record to a Postgres table that is append-only (a trigger rejects UPDATE and DELETE) and hash-chained (`record_hash = sha256(prev_hash + record_json)`).
@@ -81,6 +84,7 @@ Our difference:
 - every answer is checked against its source before it is sold;
 - there is no charge when the check fails;
 - the seller is a Concordium-verified agent (registry entry, pinned card, badge);
+- both sides prove facts about their identity in zero knowledge, checked per request with Concordium's verifier;
 - every answer has a hash-chained audit record, and the chain head is anchored on Concordium at checkpoints
   (`npm run audit:anchor`, checked by `npm run audit:verify`).
 
@@ -94,7 +98,7 @@ Our difference:
 | Hosted Agent Registry MCP | All registry transactions are built with `build_*` tools and signed headlessly with `@concordium/web-sdk`. The buyer uses `search_agents`, `agent_by_token_address` and `check_badge`. |
 | x402, Concordium `exact` scheme | `@x402/express` paywall on the gateway. `@x402/fetch` plus the Concordium client scheme on the buyer. Our own facilitator built on `@x402/concordium/exact/facilitator`. |
 | Sponsored transactions (Protocol 10) | Every payment is a V1 sponsored transaction. The buyer needs no CCD for fees; the facilitator account sponsors them. The facilitator sponsors only payments to our seller, in CCD, under a cap, and only for callers with its token. |
-| Identity layer | Seller, buyer and sponsor are identity-backed accounts, because every Concordium account is. No identity proof is requested or checked per request. The audit record names the paying account for each answer. |
+| Identity layer | ZK identity proofs checked per request. Concordium Web3 ID proofs from the Concordium Wallet for Web (`@concordium/browser-wallet-api-helpers`, on our `/prove` page), verified by Concordium's hosted testnet verifier (`web3id-verifier.testnet.concordium.com/v0/verify`). The buyer checks the seller's proof before signing; the gateway checks the buyer's (x402 extension `concordium-buyer-proof`, issue #4182) before verify or settle. Range proofs only: 18 or over, optionally an ID document valid for 90 more days. |
 
 ## EU AI Act Article 12 mapping
 
@@ -105,7 +109,7 @@ Article 12 requires automatic logging for high-risk AI systems. This system is p
 | (a) Period of each use | `started_at`, `finished_at` |
 | (b) Reference database checked | `documents_checked[]` (document id and SHA-256 of the exact PDF), `passages_retrieved[]` |
 | (c) Input data that led to a match | `request.question` and its SHA-256; `result.citations[]` (title, file, page, quote, document SHA-256, official source link); `result.verification` (verifier version, citations and figures checked) |
-| (d) Natural persons involved in verification | The paying account (`payment.payer`), which is identity-backed; human reviews stay in the engine's review queue (`/api/review-queue`) |
+| (d) Natural persons involved in verification | The paying account (`payment.payer`), which is identity-backed, and `buyer_proof`: whether the payer's zero-knowledge proof (an adult behind the account, checked by Concordium's verifier) was verified, without storing who they are; human reviews stay in the engine's review queue (`/api/review-queue`) |
 | Traceability | Model, `verifier_version`, engine release (git commit), engine `question_id`, verdict, billing decision and reason, settlement status and transaction hash |
 
 These fields are in each record's private part. The public part commits to it, so the chain can be verified by anyone, and the full record is shown to the payer, the operator, or anyone for the demo buyer's records. Integrity comes from the append-only table and the hash chain. The operator controls both, so on its own the chain could still be rewritten together with its head. The head is therefore anchored on chain in a Concordium RegisterData transaction ([list of anchors](evidence/audit-anchors.json)); `npm run audit:verify` reads each anchor back from chain and fails if the record it names no longer hashes to the anchored head. Anchors are made at checkpoints by the owner, signing with the seller key on their own machine (that key also controls the registry entry, so it is not put on the public gateway); production uses a dedicated anchoring key or operator, with the gateway's periodic anchoring job, which is in the code but off. Records after the newest anchor are covered by the hash chain only until the next one. For retention of at least 6 months (Art. 19), see the go-live plan.

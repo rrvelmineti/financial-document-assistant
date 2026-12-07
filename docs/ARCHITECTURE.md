@@ -309,3 +309,74 @@ Items marked **confirmed** were reproduced on this branch with a scratch copy of
   `DocumentPanel` and `api.ts` have no tests, and there is no end-to-end or browser test.
 - `run_eval.py` grading and summarising: CI runs it but checks none of its output.
 - Any live Gemini run (by design). The full evaluation has been run once, against hashing retrieval.
+
+## 10. Identity proofs (gateway, buyer)
+
+Sections 1 to 9 describe the answering engine. This section describes the zero-knowledge identity proofs added for
+the hackathon in the Node services (`gateway/`, `buyer/`). The proof module is one file, kept byte-identical in
+both packages (`gateway/src/identity.ts`, `buyer/src/identity.ts`; a buyer test asserts they match).
+
+**Making a proof.** `GET /prove` (`gateway/src/prove.ts`) is a page that uses `@concordium/browser-wallet-api-helpers`
+(served from `node_modules` at `/prove/helpers.js`) to ask the Concordium Wallet for Web for a verifiable
+presentation (Web3 ID, V0). The server builds the request at `GET /prove/request`:
+- the statements: `dob` in [18000101, today − 18 years + 1 day) for `adult`; with `PROOF_FACTS` including
+  `id-document-valid`, also `idDocExpiresAt` in [today + 90 days, 99990101). Range statements only; nothing revealed.
+- the challenge: `sha256` of the binding string (x402 issue #4182):
+  - seller: `concordium-x402-seller-proof:v1|<network>|<origin>|<payTo>`
+  - buyer: `concordium-x402-buyer-proof:v1|<network>|<account>`
+
+`POST /prove/check` runs the same check as the buyer and the gateway, then the page offers the proof file for
+download. Nothing is stored on the server.
+
+**Checking a proof** (`verifyProof` in `identity.ts`), in order, stopping before the verifier if any local check fails:
+1. the file is a proof file with one account credential, on testnet;
+2. `presentationContext` equals the expected challenge (bound to this use);
+3. the issuer is a testnet identity provider (0, 2, 3, 4, 5);
+4. the statements imply every required fact as of today, and none reveals an attribute;
+5. Concordium's hosted verifier (`CONCORDIUM_VERIFIER_URL`, default
+   `https://web3id-verifier.testnet.concordium.com/v0/verify`, 5 s timeout) returns 200, and its challenge and
+   statements match the file's. The verifier checks the cryptography and that the credential exists and is active;
+   it does not check the challenge, the statements or the issuer, which is why steps 2 to 4 exist;
+6. the credential belongs to the expected account: `sha256(credId)` is the address of the account the credential
+   opened (its initial credential).
+
+A timeout or an unreachable verifier is a failure, never a pass.
+
+**Seller proof.** The committed `gateway/concordium-proof.json` (`SELLER_PROOF_PATH`) is served byte for byte at
+`/.well-known/concordium-proof.json`. In `payingFetch` and `payingMcp` (`buyer/src/pay.ts`, `mcp-pay.ts`), after the
+offer passes the registry rules and before anything is signed, `sellerProofChecker` (`buyer/src/seller-identity.ts`)
+fetches it from the paid endpoint's origin. It checks it with role seller, that origin and the offer's payTo, which
+must already be the on-chain `agentWallet`. The result is cached per origin, payTo and network for the run. A failure
+aborts payment creation with `seller_identity_not_verified: <reason>`. The demo, `/try` and the MCP demo show the
+step (`seller_identity` event).
+
+**Buyer proof** (`gateway/src/buyer-proof.ts`, `REQUIRE_BUYER_PROOF=1`, live):
+
+```
+buyer                                gateway                               verifier   facilitator
+  | POST /ask ---------------------->|                                        |           |
+  |<---- 402 accepts[...], extensions["concordium-buyer-proof"] = {info: facts, binding, network, issuers, verifier}
+  | POST /ask, PAYMENT-SIGNATURE: payload + extensions["concordium-buyer-proof"] = {info (echo), proof}
+  |                                  | onBeforeVerify: payer = signedTransaction.header.sender
+  |                                  |   no proof -> abort buyer_proof_required (audit: missing)
+  |                                  |   verifyProof(role buyer, account payer) -->|           |
+  |                                  |   fails -> abort buyer_proof_invalid (audit: invalid)
+  |                                  | verify ----------------------------------------------->|
+  |                                  | answer, settle only if verified (unchanged) ---------->|
+  |<---- answer, receipt, audit_id (record: buyer_proof "verified")
+```
+
+- The same hook runs on the MCP tool's own resource server, so `/mcp` declares and enforces the same requirement.
+- An abort returns a fresh 402 (MCP: a PaymentRequired result) whose `error` is the reason. The facilitator is
+  never called, so a refused buyer's signed transfer is never verified or submitted.
+- Every request is checked; nothing is cached. The handler learns that a payment's proof passed through a one-time
+  marker keyed by the payment payload's hash.
+- Audit: the full and public halves of the record carry `buyer_proof: "verified" | "missing" | "invalid"` and
+  nothing else about the proof. A refusal writes its own record (status `buyer_proof_required` or
+  `buyer_proof_invalid`, `settlement_status: "not_attempted"`), so every paid-route request is still logged.
+  `npm run audit:verify` counts these records and fails if a refusal was ever settled.
+- On the buyer side, `buyerProofExtension` (`buyer/src/buyer-proof.ts`) is an x402 client extension. Only when the
+  402 declares the requirement, it adds `proof` to the echoed declaration. The proof comes from `BUYER_PROOF_FILE`
+  (default `buyer/proofs/demo-buyer.json`), and only if it is bound to the buyer's own address.
+- The PAYMENT-SIGNATURE header grows by about 5 KB with an adult-only proof. The gateway's Node server allows
+  64 KiB of headers (default 16 KiB; Render's edge passes up to that).
