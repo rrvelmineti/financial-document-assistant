@@ -243,6 +243,7 @@ anchors record #45 ([transaction](https://ccdexplorer.io/testnet/transaction/042
 
 ## More
 
+- [docs/VerifiedAnswers-slides.pdf](docs/VerifiedAnswers-slides.pdf): the judge-facing slide deck (15 slides)
 - [docs/HACKATHON.md](docs/HACKATHON.md): the submission write-up, EU AI Act Article 12 mapping, related work
 - [docs/PATH-TO-PRODUCTION.md](docs/PATH-TO-PRODUCTION.md): mainnet, stablecoin, first customers, pricing, unit economics, audit retention and privacy, what is missing
 - [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md): services, payment and audit flow

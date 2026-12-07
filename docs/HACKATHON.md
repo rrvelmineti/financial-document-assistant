@@ -2,7 +2,7 @@
 
 *Concordium Trusted Agents Hackathon submission. Testnet only.*
 
-**AI agents pay over x402 on Concordium only for financial answers that pass a quote-and-figure verifier.** Withheld and not-found answers cost nothing. Every answer writes a hash-chained audit record in the style of EU AI Act Article 12. Anchoring the chain's head on chain, which is planned, is what will make it tamper-evident to outsiders. The seller is registered in the Concordium Agent Registry (CIS-8004) with a Verified by Concordium badge. A buyer agent finds it there, checks the badge and pays.
+**AI agents pay over x402 on Concordium only for financial answers that pass a quote-and-figure verifier.** Withheld and not-found answers cost nothing. Every answer writes a hash-chained audit record in the style of EU AI Act Article 12. The chain's head is anchored on Concordium at checkpoints (records #45, #66 and #86, [list of anchors](evidence/audit-anchors.json)), which makes the log tamper-evident to outsiders up to the newest anchor. The seller is registered in the Concordium Agent Registry (CIS-8004) with a Verified by Concordium badge. A buyer agent finds it there, checks the badge and pays.
 
 ## The problem
 
@@ -132,7 +132,7 @@ All on Concordium testnet. The [README](../README.md#live-links-testnet) has the
 - **Badge check:** https://agent-registry-mcp.concordium.com/v1/check-badge/JyP9UrFVDuoLXrDcfXPYK?network=testnet
 - **CCDExplorer transactions:**
   - `register` (agent 1843): [2b9c8635…](https://ccdexplorer.io/testnet/transaction/2b9c8635d58dd031569cf5ccd93bd5e06e68af4cc9c9c404a3fef740da639d90)
-  - `setAgentURI`, current card: [ddc60281…](https://ccdexplorer.io/testnet/transaction/ddc602816ba44ca284bbd6c7e2abe8626819f77103a62b02f1a9a5ccfff943a2)
+  - `setAgentURI`, current card: [94520077…](https://ccdexplorer.io/testnet/transaction/94520077d1bff445f153826e7cd330e62bd022d964cd776d61ba256ccdb80b2a)
   - a settled payment for a verified answer: [368ef91d…](https://ccdexplorer.io/testnet/transaction/368ef91d02acf63ca971a795de3687df1170e46dc6f61abe946f3e1f66e88c90)
     (from the [7 December run](evidence/judge-demo-2026-12-07.md))
 - **Audit head:** https://verifiedanswers-gateway.onrender.com/audit/head

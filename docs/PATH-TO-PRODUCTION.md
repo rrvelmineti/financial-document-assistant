@@ -68,9 +68,11 @@ no number.
 - EU AI Act Article 19: keep the automatic logs for **at least 6 months**. We would keep them longer if a customer's
   sector requires it.
 - Daily off-site backups of the append-only audit table.
-- Anchor the chain head on chain at regular intervals (CIS-8004 `setMetadata` on the agent), so anyone can prove the
-  log was not rewritten. Until then the log is hash-chained but not tamper-evident to outsiders: the operator controls
-  the table and could rewrite the whole chain and its head.
+- Anchor the chain head continuously. The head is already anchored on Concordium at checkpoints, in RegisterData
+  transactions (`npm run audit:anchor`; records #45, #66 and #86 in [audit-anchors.json](evidence/audit-anchors.json)),
+  and `npm run audit:verify` reads each anchor back, so the log up to the newest anchor is tamper-evident to
+  outsiders. What is missing is anchoring at regular intervals: records after the newest anchor are covered by the
+  hash chain only, which the operator could still rewrite together with its head (see §11).
 - **Privacy (done).** The public sees only each record's sequence number, time, verdict, charge, transaction,
   record hash and previous hash. The hashed record commits to a salted private part (question, answer, citations,
   payer), so the whole chain is still publicly verifiable. Full records go to the payer, which opens its own with
