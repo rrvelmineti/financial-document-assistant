@@ -174,7 +174,8 @@ make new proofs. If step 5 then fails with *The wallet could not make the proof*
 Click **Make an adult-only proof instead** and keep `PROOF_FACTS=adult`. With the ID-document fact, the proof's
 `validTo` is the date that fact runs out; make new proofs before then.
 
-**Requiring the buyer's proof.** With `REQUIRE_BUYER_PROOF=1` on the gateway (default `0`, in `render.yaml`):
+**Requiring the buyer's proof.** With `REQUIRE_BUYER_PROOF=1` on the gateway (the code's default is `0`; the live
+gateway sets `1` in `render.yaml`):
 - every 402, and the MCP tool's PaymentRequired, declares `extensions["concordium-buyer-proof"]` with the facts
   (`PROOF_FACTS`), the binding (the paying account), the identity providers and the verifier;
 - the buyer attaches its proof file there: `BUYER_PROOF_FILE`, default `buyer/proofs/demo-buyer.json`. A proof bound
