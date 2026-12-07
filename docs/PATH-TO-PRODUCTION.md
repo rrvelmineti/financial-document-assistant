@@ -34,27 +34,46 @@ no number.
 ## 4. Pricing
 
 - **Per verified answer.** Withheld and not-found answers stay free. That guarantee is the product.
-- A flat price per verified answer for the first customers (testnet: 0.05 CCD). Volume tiers after we know the
-  real cost per answer: model calls, hosting and sponsored fees.
+- A flat price per verified answer for the first customers. **0.05 CCD is a testnet demo price**, not a proposed
+  price: it is far below the cost of settling one payment (see unit economics).
+- Volume tiers once we know the real cost per answer: model calls, hosting and sponsored fees.
 - The price is in the Agent Card and the 402 offer, so a buyer agent can compare before it pays.
 
-## 5. Documents per customer
+## 5. Unit economics
+
+- **A settled payment costs the sponsor about 6.84 CCD in fees.** Example:
+  [`610cb845…`](https://ccdexplorer.io/testnet/transaction/610cb845ece25ce92b60e425a44c3e97df2ebf6bbd408ea65aad5fdcf64b452b) transferred 0.05 CCD and
+  cost the sponsor Ͼ6.841972. On testnet the fee is about 137 times the price; the demo works only because testnet
+  CCD is free.
+- **On mainnet:**
+  - Price in a USD stablecoin (PLT) well above the fee, for example **$0.05–0.10 per verified answer**, and check
+    the margin against the mainnet fee for a sponsored PLT transfer before launch.
+  - Evaluate **prepaid credits** (one payment buys a balance of verified answers) or **batched settlement** (one
+    transaction covers many answers), so the fee is paid once per batch, not once per answer. Both keep the rule
+    that only verified answers are charged: free answers simply do not draw on the balance.
+- The other costs per answer are a model call (also paid for free answers) and hosting.
+
+## 6. Documents per customer
 
 - Today the corpus is three public US government reports. Customers need their own filings.
 - Each customer gets its own corpus. Either each corpus is a registered agent with its own card, or one agent takes
   a corpus id and access is limited to the paying account.
 - Upload already exists in the engine (`POST /api/documents`). It is not yet exposed through the paid gateway.
 
-## 6. Audit retention
+## 7. Audit retention and privacy
 
 - EU AI Act Article 19: keep the automatic logs for **at least 6 months**. We would keep them longer if a customer's
   sector requires it.
 - Daily off-site backups of the append-only audit table.
 - Anchor the chain head on chain at regular intervals (CIS-8004 `setMetadata` on the agent), so anyone can prove the
-  log was not rewritten.
+  log was not rewritten. Until then the log is hash-chained but not tamper-evident to outsiders: the operator controls
+  the table and could rewrite the whole chain and its head.
+- **Privacy.** Today the public `/audit` endpoint shows every record in full, including each buyer's questions and
+  payer address. In production the public view shows only hashes (record hash, previous hash, sequence number), and
+  full records are visible only to the payer who made the request and to the operator.
 - Give each customer an export of its own records.
 
-## 7. Hosting
+## 8. Hosting
 
 - Move the gateway, engine and facilitator to paid plans that do not sleep. Today the free plan adds about 50 seconds
   to the first call after 15 quiet minutes.
@@ -62,7 +81,7 @@ no number.
 - Keep the sponsor key in a KMS-backed signer. Alert when the sponsor's balance runs low.
 - A second facilitator for redundancy, and uptime monitoring with an on-call contact.
 
-## 8. Security review
+## 9. Security review
 
 - An external review of the gateway, facilitator and buyer before mainnet.
 - Facilitator: the sponsorship policy (recipient, asset, cap, caller token), rate limits per payer.
@@ -70,16 +89,18 @@ no number.
   come from the page, but this needs testing.
 - Dependency audit and pinned versions for the x402 and Concordium packages.
 
-## 9. Funding: Concordium Grants
+## 10. Funding: Concordium Grants
 
 Concordium's [grants programme](https://www.concordium.com/grants) has a pool of **75M CCD** for teams that add
 Concordium identity, agent verification or payments to a product. It funds **registered companies that already
 run a live product**. So the order is: register the company, run the first paying pilot on mainnet, then apply
 with the evidence from the pilot.
 
-## 10. What is still missing
+## 11. What is still missing
 
-- Mainnet registration and a stablecoin price.
+- Mainnet registration and a stablecoin price above the settlement fee.
+- Private audit records: the public `/audit` endpoint still shows questions and payer addresses.
+- On-chain anchoring of the audit chain head.
 - Customer document upload through the paid route, and isolation between customers.
 - Answers that need a calculation. The verifier withholds any figure that is not on the page.
 - Monitoring, alerting and a service level for buyers.

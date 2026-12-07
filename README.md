@@ -70,7 +70,7 @@ sequenceDiagram
 | **Sponsored transactions** | Every payment is a V1 sponsored transfer. The facilitator pays the fee, but only for payments to our seller, in CCD, under a cap. | [`facilitator/src/app.ts`](facilitator/src/app.ts) (`policyViolation`), [`buyer/src/wallet.ts`](buyer/src/wallet.ts) |
 | **Hosted registry MCP** | All registry transactions are built with its `build_*` tools and signed locally. The buyer uses `search_agents`, `agent_by_token_address` and `check_badge`. | [`.mcp.json`](.mcp.json), [`gateway/scripts/lib.ts`](gateway/scripts/lib.ts), [`buyer/src/registry.ts`](buyer/src/registry.ts) |
 | **Paid MCP tool** | The same pay-on-verify service as the MCP tool `ask_verified`, over the x402 MCP transport. | [`gateway/src/mcp.ts`](gateway/src/mcp.ts), [`buyer/src/mcp-ask.ts`](buyer/src/mcp-ask.ts) |
-| **Identity layer** | Seller, buyer and sponsor are identity-backed Concordium accounts, so money goes to an identified party. Each audit record names the paying account. | [`gateway/src/audit.ts`](gateway/src/audit.ts) (`payment.payer`) |
+| **Identity layer** | Seller, buyer and sponsor are identity-backed Concordium accounts (every Concordium account is), so money goes to an identified party. No identity proof is requested or checked per request. Each audit record names the paying account. | [`gateway/src/audit.ts`](gateway/src/audit.ts) (`payment.payer`) |
 
 The billing rule is one function: [`isBillable`](gateway/src/billing.ts) charges only when the status is
 `answered` and no citation was rejected. The verifier is [`backend/app/answer.py`](backend/app/answer.py).
@@ -170,13 +170,18 @@ cd gateway && npm ci && GATEWAY_URL=https://verifiedanswers-gateway.onrender.com
 - **"Never submitted" is the seller's promise.** Until a free answer's signed transfer expires (120 s by default),
   the gateway holds a signature it could still settle. The buyer can check afterwards that its nonce and balance
   did not change; the demo prints the balance after every question.
+- **The audit log is hash-chained, not yet anchored on chain.** The operator could rewrite the whole chain; anchoring
+  its head on chain is planned. The public `/audit` endpoint also shows each buyer's questions and payer address;
+  production would show only hashes publicly.
+- **0.05 CCD is a testnet demo price.** Settling one payment costs the sponsor about 6.84 CCD in fees
+  ([unit economics](docs/PATH-TO-PRODUCTION.md#5-unit-economics)).
 - **A free answer still costs us a model call.** Verifying the payment first limits this to funded, identified
   accounts.
 
 ## More
 
 - [docs/HACKATHON.md](docs/HACKATHON.md): the submission write-up, EU AI Act Article 12 mapping, related work
-- [docs/PATH-TO-PRODUCTION.md](docs/PATH-TO-PRODUCTION.md): mainnet, stablecoin, first customers, pricing, audit retention, what is missing
+- [docs/PATH-TO-PRODUCTION.md](docs/PATH-TO-PRODUCTION.md): mainnet, stablecoin, first customers, pricing, unit economics, audit retention and privacy, what is missing
 - [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md): services, payment and audit flow
 - [docs/evidence/](docs/evidence/): testnet runs with every transaction, balance and audit hash
 - [docs/DEMO-QUESTIONS.md](docs/DEMO-QUESTIONS.md): the demo questions and their three-run stability check

@@ -2,7 +2,7 @@
 
 *Concordium Trusted Agents Hackathon submission. Testnet only.*
 
-**AI agents pay over x402 on Concordium only for financial answers that pass a quote-and-figure verifier.** Withheld and not-found answers cost nothing. Every answer writes a tamper-evident audit record in the style of EU AI Act Article 12. The seller is registered in the Concordium Agent Registry (CIS-8004) with a Verified by Concordium badge. A buyer agent finds it there, checks the badge and pays.
+**AI agents pay over x402 on Concordium only for financial answers that pass a quote-and-figure verifier.** Withheld and not-found answers cost nothing. Every answer writes a hash-chained audit record in the style of EU AI Act Article 12. Anchoring the chain's head on chain, which is planned, is what will make it tamper-evident to outsiders. The seller is registered in the Concordium Agent Registry (CIS-8004) with a Verified by Concordium badge. A buyer agent finds it there, checks the badge and pays.
 
 ## The problem
 
@@ -13,7 +13,7 @@ An agent that buys answers from another agent cannot tell a correct figure from 
 **A seller agent that is only paid when it can prove its answer.** For each question:
 
 1. The engine retrieves passages from public US federal financial reports and asks Gemini for an answer with exact quotes.
-2. A deterministic verifier checks two things:
+2. A deterministic verifier checks three things:
    - every quote appears word for word in the page it cites
    - every figure in the answer appears in a cited quote (strict mode, verifier `quote-and-figure/2`). The only
      other numbers allowed are years and units stated on the cited page and years named in the question.
@@ -59,7 +59,7 @@ stateless) through the x402 MCP transport (`@x402/mcp`), with the same Concordiu
    - the agent is `Active`
 4. **Refuses to sign any payment whose `payTo` is not the on-chain `agentWallet`.**
 
-Every Concordium account comes from an identity verified by an identity provider. So the money goes to an identified party, without the buyer learning who that party is.
+Every Concordium account comes from an identity verified by an identity provider. So the money goes to an identified party, without the buyer learning who that party is. This is a property of the accounts: no identity proof is requested or checked per request.
 
 **An audit log you can check.**
 - Every request to the paid route appends one record to a Postgres table that is append-only (a trigger rejects UPDATE and DELETE) and hash-chained (`record_hash = sha256(prev_hash + canonical_json(record))`).
@@ -78,7 +78,7 @@ Our difference:
 - every answer is checked against its source before it is sold;
 - there is no charge when the check fails;
 - the seller is a Concordium-verified agent (registry entry, pinned card, badge);
-- every answer has a tamper-evident audit record.
+- every answer has a hash-chained audit record (on-chain anchoring of its head is planned).
 
 ## Concordium integration
 
@@ -90,7 +90,7 @@ Our difference:
 | Hosted Agent Registry MCP | All registry transactions are built with `build_*` tools and signed headlessly with `@concordium/web-sdk`. The buyer uses `search_agents`, `agent_by_token_address` and `check_badge`. |
 | x402, Concordium `exact` scheme | `@x402/express` paywall on the gateway. `@x402/fetch` plus the Concordium client scheme on the buyer. Our own facilitator built on `@x402/concordium/exact/facilitator`. |
 | Sponsored transactions (Protocol 10) | Every payment is a V1 sponsored transaction. The buyer needs no CCD for fees; the facilitator account sponsors them. The facilitator sponsors only payments to our seller, in CCD, under a cap, and only for callers with its token. |
-| Identity layer | Seller, buyer and sponsor are all identity-backed accounts. The audit record names the paying account for each answer. |
+| Identity layer | Seller, buyer and sponsor are identity-backed accounts, because every Concordium account is. No identity proof is requested or checked per request. The audit record names the paying account for each answer. |
 
 ## EU AI Act Article 12 mapping
 
@@ -104,7 +104,7 @@ Article 12 requires automatic logging for high-risk AI systems. This system is p
 | (d) Natural persons involved in verification | The paying account (`payment.payer`), which is identity-backed; human reviews stay in the engine's review queue (`/api/review-queue`) |
 | Traceability | Model, `verifier_version`, engine release (git commit), engine `question_id`, verdict, billing decision and reason, settlement status and transaction hash |
 
-Integrity comes from the append-only table and the hash chain. For retention of at least 6 months (Art. 19), see the go-live plan.
+Integrity comes from the append-only table and the hash chain. The operator controls both, so it could still rewrite the whole chain and its head; anchoring the head on chain (planned, see [path to production](PATH-TO-PRODUCTION.md)) is what will let others detect that. For retention of at least 6 months (Art. 19), see the go-live plan.
 
 ## Evidence
 
@@ -171,4 +171,6 @@ All on Concordium testnet. The [README](../README.md#live-links-testnet) has the
 - The question is embedded and answered before the billing decision, so a free answer still costs us a Gemini call. Payment verification up front (signature and balance) limits abuse to funded, identified accounts.
 - The answer is generated before payment settles. If settlement fails, the gateway withholds the answer (x402 discards the buffered response) and records `settle_failed`.
 - "Never submitted" is a promise by the seller. Until the signed transfer expires (`MAX_TIMEOUT_SECONDS`, 120 s by default), the gateway holds a valid signature it could still settle. The buyer can confirm afterwards that it did not: its nonce and balance are unchanged (see the evidence files).
+- The public `/audit` endpoint shows each buyer's questions and payer address. Production would show only hashes publicly, and full records to the payer and the operator.
+- A settled payment costs the sponsor about 6.84 CCD in fees, far above the 0.05 CCD testnet demo price. See unit economics in [PATH-TO-PRODUCTION.md](PATH-TO-PRODUCTION.md).
 - Testnet only. CCD price, no stablecoin.
