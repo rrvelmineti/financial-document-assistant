@@ -1,5 +1,20 @@
 # Changelog
 
+## 2026-12-07 (night)
+
+**Gateway**
+- The gateway publishes the spec of its Concordium identity extension at `/extensions/concordium-identity/v1`. It is built from the gateway's own settings: where the seller proof is served, whether buyer proofs are required, the facts, the verifier and the two refusal reasons.
+- The audit head is anchored on chain again after the re-pin. The new anchor covers record #86. `audit:verify` finds all three anchors (#45, #66, #86) match the chain, and no refused buyer was charged.
+
+**Registry and Agent Card**
+- The Agent Card advertises zero-knowledge identity proofs. Its new identity extension states that the seller's proof is available and that buyers must attach their own, and the description says so too. The card copies the extension from the live gateway, so it can't claim more than the gateway enforces.
+- The new card is re-pinned on chain. The served card matches the pin and the badge is still valid.
+
+**Docs**
+- The setup guide and the architecture explain the identity extension, and that the card must be rebuilt and re-pinned whenever the buyer-proof setting or the facts change. The README lists the re-pin and the new anchor on CCDExplorer.
+
+<!-- up to: 3f5e806 -->
+
 ## 2026-12-07 (evening)
 
 **Gateway**
