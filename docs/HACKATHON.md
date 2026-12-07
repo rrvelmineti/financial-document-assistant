@@ -110,21 +110,26 @@ Integrity comes from the append-only table and the hash chain. For retention of 
 
 - The first full testnet run (6 December 2026): `docs/evidence/e2e-2026-12-06.md`
 - Paid MCP tool, source links and the re-pinned card with `badge_valid: true` (6 December 2026): `docs/evidence/mcp-2026-12-06.md`
+- A full `npm run demo` during the submission review, plus a withheld answer from the audit log (7 December 2026): `docs/evidence/judge-demo-2026-12-07.md`
 - Demo questions that are stable under strict mode: `docs/DEMO-QUESTIONS.md`
 
-## Links (fill in after the testnet run)
+## Links
+
+All on Concordium testnet. The [README](../README.md#live-links-testnet) has the same list with more transactions.
 
 - **Repository:** https://github.com/rrvelmineti/financial-document-assistant/tree/concordium-hackathon
-- **Gateway / Agent Card:** `https://<gateway>/` and `https://<gateway>/.well-known/agent-card.json`
-- **MCP endpoint:** `https://<gateway>/mcp` (tool `ask_verified`)
-- **Badge check:** `https://agent-registry-mcp.concordium.com/v1/check-badge/<AGENT_TOKEN_ADDRESS>?network=testnet`
+- **Gateway:** https://verifiedanswers-gateway.onrender.com
+- **Agent Card:** https://verifiedanswers-gateway.onrender.com/.well-known/agent-card.json
+- **MCP endpoint:** https://verifiedanswers-gateway.onrender.com/mcp (tool `ask_verified`; MCP clients POST to it)
+- **Badge check:** https://agent-registry-mcp.concordium.com/v1/check-badge/JyP9UrFVDuoLXrDcfXPYK?network=testnet
 - **CCDExplorer transactions:**
-  - `register`
-  - `setAgentURI`
-  - a settled payment (the demo prints each link)
-- **Audit head:** `https://<gateway>/audit/head`
-- **Dashboard:** `https://<gateway>/dashboard`, a plain page with the agent (id, live badge status, CCDExplorer links), the price, and the latest 20 audit records (time, question, verdict, charged or free, verifier version, audit hash, settlement on CCDExplorer)
-- **Demo video (3 minutes or less):** …
+  - `register` (agent 1843): [2b9c8635…](https://ccdexplorer.io/testnet/transaction/2b9c8635d58dd031569cf5ccd93bd5e06e68af4cc9c9c404a3fef740da639d90)
+  - `setAgentURI`, current card: [ddc60281…](https://ccdexplorer.io/testnet/transaction/ddc602816ba44ca284bbd6c7e2abe8626819f77103a62b02f1a9a5ccfff943a2)
+  - a settled payment for a verified answer: [368ef91d…](https://ccdexplorer.io/testnet/transaction/368ef91d02acf63ca971a795de3687df1170e46dc6f61abe946f3e1f66e88c90)
+    (from the [7 December run](evidence/judge-demo-2026-12-07.md))
+- **Audit head:** https://verifiedanswers-gateway.onrender.com/audit/head
+- **Dashboard:** [https://verifiedanswers-gateway.onrender.com/dashboard](https://verifiedanswers-gateway.onrender.com/dashboard): a plain page with the agent (id, live badge status, CCDExplorer links), the price, and the latest 20 audit records (time, question, verdict, charged or free, verifier version, audit hash, settlement on CCDExplorer)
+- **Demo video (3 minutes or less):** not recorded yet. The script is [VIDEO-SCRIPT.md](VIDEO-SCRIPT.md).
 
 ## Demo script (about 3 minutes)
 
@@ -143,10 +148,11 @@ Integrity comes from the append-only table and the hash chain. For retention of 
 
 ## Path to mainnet
 
-- **Configuration, not code.**
+- **Mostly configuration.**
   - Network: `NETWORK=ccd:9dd9ca4d19e9393877d2c44b70f89acb`
   - Registry: `TRUSTED_REGISTRY=…:10082.0` (mainnet CIS-8004 `<10082,0>`)
   - MCP: `CONCORDIUM_MCP_NETWORK=mainnet`
+  - Code: the testnet registry index `12802` is still hard-coded in the buyer's `token_address` lookups and in the gateway's `TESTNET_REGISTRY` (dashboard link); both should read the registry from the environment ([path to production](PATH-TO-PRODUCTION.md)).
 - **Stablecoin pricing.** Switch from CCD with `PRICE_ASSET=USDR` (StablR's protocol-level token, 6 decimals) or `EURR`. The x402 Concordium scheme already supports PLT `TokenUpdate` transfers, and the buyer's spend controls recognise USDR as a USD-pegged default asset. The facilitator needs the matching `maxAmount` entry.
 - **Facilitator hardening.**
   - Keep the sponsor key in a KMS-backed signer (`toConcordiumFacilitatorSigner` accepts any `AccountSigner`).
@@ -164,4 +170,5 @@ Integrity comes from the append-only table and the hash chain. For retention of 
 - The verifier proves that quotes and figures are in the source. It does not prove the answer interprets them correctly. Known gaps are listed in `docs/ARCHITECTURE.md` §9. That is why billing also requires zero rejected citations.
 - The question is embedded and answered before the billing decision, so a free answer still costs us a Gemini call. Payment verification up front (signature and balance) limits abuse to funded, identified accounts.
 - The answer is generated before payment settles. If settlement fails, the gateway withholds the answer (x402 discards the buffered response) and records `settle_failed`.
+- "Never submitted" is a promise by the seller. Until the signed transfer expires (`MAX_TIMEOUT_SECONDS`, 120 s by default), the gateway holds a valid signature it could still settle. The buyer can confirm afterwards that it did not: its nonce and balance are unchanged (see the evidence files).
 - Testnet only. CCD price, no stablecoin.

@@ -9,7 +9,11 @@ answers on mainnet, in order. The technical switches are in [HACKATHON.md, "Path
   a Concordium identity provider. The seller's identity is what buyers trust when they pay.
 - Register the agent on the mainnet CIS-8004 registry (`npm run register`), then build the card
   (`npm run make-card`), deploy it, re-pin its hash (`npm run pin`) and check the badge (`npm run check-badge`).
-- Switch configuration, not code: `NETWORK`, `TRUSTED_REGISTRY` and `CONCORDIUM_MCP_NETWORK`.
+- Switch configuration: `NETWORK`, `TRUSTED_REGISTRY` and `CONCORDIUM_MCP_NETWORK`.
+- Two small code changes first, because the testnet registry contract `<12802,0>` is still hard-coded:
+  the `token_address` lookups in `buyer/src/demo.ts`, `buyer/src/mcp-ask.ts` and `buyer/src/registry.ts` should take
+  the contract index from `TRUSTED_REGISTRY`, and `TESTNET_REGISTRY` in `gateway/src/config.ts` (used for the
+  dashboard's registry link) should come from the environment.
 
 ## 2. Settle in a stablecoin, not CCD
 

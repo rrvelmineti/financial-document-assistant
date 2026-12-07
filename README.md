@@ -98,13 +98,22 @@ Agent id `1843`, token address `JyP9UrFVDuoLXrDcfXPYK`, registry contract `<1280
 | `register`: mint agent 1843 | [`2b9c8635…`](https://ccdexplorer.io/testnet/transaction/2b9c8635d58dd031569cf5ccd93bd5e06e68af4cc9c9c404a3fef740da639d90) |
 | `setAgentURI`: first pin of the card hash | [`6c7aedd2…`](https://ccdexplorer.io/testnet/transaction/6c7aedd2fc27338192893717372b9be623953aee70e34b2f373f3844591ce8fd) |
 | `setAgentURI`: re-pin after adding the MCP endpoint (current card) | [`ddc60281…`](https://ccdexplorer.io/testnet/transaction/ddc602816ba44ca284bbd6c7e2abe8626819f77103a62b02f1a9a5ccfff943a2) |
-| Paid answer over HTTP: DIF net income 2024 | [`9f8e2e34…`](https://ccdexplorer.io/testnet/transaction/9f8e2e34db31de1eee83730ef0a8f8e0e805a76807e036304a96c60aa4e3e701) |
+| Paid answer over HTTP: DIF net income 2024 (verifier `/1`; today's strict `/2` withholds it, see below) | [`9f8e2e34…`](https://ccdexplorer.io/testnet/transaction/9f8e2e34db31de1eee83730ef0a8f8e0e805a76807e036304a96c60aa4e3e701) |
 | Paid answer over HTTP: US budget deficit FY2025 | [`071efd75…`](https://ccdexplorer.io/testnet/transaction/071efd7573e18865035865cf3bd89faa328da11f02c74adc60245725e1876e66) |
 | Paid answer over MCP: US budget deficit FY2025 | [`610cb845…`](https://ccdexplorer.io/testnet/transaction/610cb845ece25ce92b60e425a44c3e97df2ebf6bbd408ea65aad5fdcf64b452b) |
+| Latest `npm run demo` (7 Dec): budget deficit, first of four paid answers | [`368ef91d…`](https://ccdexplorer.io/testnet/transaction/368ef91d02acf63ca971a795de3687df1170e46dc6f61abe946f3e1f66e88c90) |
 | Paid answer over HTTP: debt-to-GDP FY2025 | [`d5fa6eb5…`](https://ccdexplorer.io/testnet/transaction/d5fa6eb5f15e8cc7c2cbd501e350cc0065be29aafff0fcabb6d2754918ac7f35) |
 
-Free answers (Apple revenue, not in the documents) have no transaction: the signed transfer was never submitted
-and the buyer's balance did not change. Full runs with balances and audit hashes are in
+Free answers have no transaction: the signed transfer was never submitted and the buyer's balance did not change.
+There are two kinds:
+
+- **Not found:** Apple's revenue is not in these documents, for example
+  [audit #43](https://verifiedanswers-gateway.onrender.com/audit/137c2efb-2268-417e-a194-f1ec15844660).
+- **Withheld by the verifier:** the model answered, but the check failed, so the buyer was not charged. In
+  [audit #14](https://verifiedanswers-gateway.onrender.com/audit/87a37d3e-5a9a-4fb3-8d41-8bebc91c3ea4) the answer to "What was the Deposit Insurance
+  Fund's net income for 2024?" said "December 31", and the strict verifier withheld it because "31" is not in the
+  quote: `unverified`, `not_charged`, no transaction. Here the verifier was over-cautious about a date, not catching
+  an invented figure; that is why the demo uses other questions (see [DEMO-QUESTIONS.md](docs/DEMO-QUESTIONS.md)). Full runs with balances and audit hashes are in
 [`docs/evidence/`](docs/evidence/).
 
 ## Run the demo
@@ -158,6 +167,9 @@ cd gateway && npm ci && GATEWAY_URL=https://verifiedanswers-gateway.onrender.com
   for all three services before it signs anything.
 - **The verifier proves quotes and figures are in the source**, not that the answer interprets them correctly.
   Calculated figures are withheld by design.
+- **"Never submitted" is the seller's promise.** Until a free answer's signed transfer expires (120 s by default),
+  the gateway holds a signature it could still settle. The buyer can check afterwards that its nonce and balance
+  did not change; the demo prints the balance after every question.
 - **A free answer still costs us a model call.** Verifying the payment first limits this to funded, identified
   accounts.
 
