@@ -5,11 +5,15 @@
  *   3. check the Verified by Concordium badge and the on-chain card hash,
  *   4. ask questions, paying over x402 only for verified answers,
  *   5. prove it: on-chain balance before/after, the settlement transaction, and the audit record;
- *   6. optional negative test: two fake sellers the buyer must refuse before signing anything.
+ *   6. optional negative test: two fake sellers the buyer must refuse before signing anything;
+ *   7. optional fault-injection demo (clearly labelled): the gateway alters one figure before the verifier runs,
+ *      and the answer must come back withheld and free.
  *
  *   npm run demo                         five questions: four verified, one not in the documents
  *   npm run demo -- --negative           the same, then the negative test
  *   npm run negative                     only the negative test (steps 1 to 3 run quietly to find the agent)
+ *   npm run demo -- --fault              the five questions, then the fault-injection demo on the first one
+ *                                        (needs DEMO_FAULT_INJECTION=1 on the gateway and the engine)
  *   npm run ask -- "your question"       one question
  *
  * Env: BUYER_ADDRESS + BUYER_PRIVATE_KEY (or BUYER_WALLET_FILE); optional AGENT_TOKEN_ADDRESS
@@ -21,6 +25,7 @@
 import { decodePaymentResponseHeader } from "@x402/fetch";
 import { getExplorerTxUrl } from "@x402/concordium";
 import { fetchOwnRecord, ownRecordVerdict } from "./audit.js";
+import { faultOutcome, parseDemoArgs } from "./fault.js";
 import { startFakeSeller, hijack } from "./fake-seller.js";
 import { citationLines, verificationLine } from "./format.js";
 import { countingSigner, knownSellers, type Limits, type Offer, offerPrice, PaymentRefused, payingFetch } from "./pay.js";
@@ -47,14 +52,10 @@ const step = (n: number, s: string) => console.log(`\n${bold(`${n}. ${s}`)}`);
 
 const network = process.env.NETWORK || TESTNET_CAIP2;
 const maxAmount = BigInt(process.env.MAX_PRICE_MICROCCD || "100000"); // 0.1 CCD budget per answer
-const args = process.argv.slice(2);
-const negative = args.includes("--negative") || args.includes("--negative-only") || process.env.NEGATIVE_TEST === "1";
-const negativeOnly = args.includes("--negative-only");
-const argv = args.filter((a) => a !== "--negative" && a !== "--negative-only");
-const askIndex = argv.indexOf("--ask");
+const { negative, negativeOnly, fault, ask } = parseDemoArgs(process.argv.slice(2), process.env);
 /** The impostor's account in the negative test. Never paid: the buyer refuses before signing. */
 const IMPOSTOR = process.env.IMPOSTOR_ADDRESS || "4nkWEqH5534jL4LkSQAuL6zZdZugaU171DXqVvWB7uHbecuYS6";
-const questions = askIndex >= 0 ? [argv.slice(askIndex + 1).join(" ")].filter(Boolean) : DEMO_QUESTIONS;
+const questions = ask !== null ? [ask] : DEMO_QUESTIONS;
 
 /** Candidate sellers from the registry alone: nothing is fetched from the seller yet. */
 async function discover(): Promise<{ given: boolean; candidates: Array<{ tokenAddress: string; agent: AgentRecord }> }> {
@@ -216,7 +217,45 @@ async function main() {
   console.log(`   asked ${questions.length}, paid for verified answers: ${ccd(paid)}; balance ${ccd(start)} → ${ccd(end)}`);
   console.log(dim("   Fees were sponsored by the seller's facilitator: the buyer spends only the price of verified answers."));
 
-  if (negative) await negativeTest(account, balance, limits, seller, 6);
+  let next = 6;
+  if (negative) await negativeTest(account, balance, limits, seller, next++);
+  if (fault) await faultDemo(account, balance, pay, report.endpoint!, next++);
+}
+
+/**
+ * Optional step: the fault-injection demo. Clearly labelled, off unless the gateway (and its engine) run with
+ * DEMO_FAULT_INJECTION=1. The buyer pays as usual (signs a transfer), asks the first demo question with
+ * fault_injection: true, and checks that the answer is withheld, nothing is charged, and the audit record says so.
+ */
+async function faultDemo(account: ReturnType<typeof buyerAccount>, balance: ReturnType<typeof balanceReader>, pay: ReturnType<typeof payingFetch>, endpoint: string, n: number) {
+  const question = questions[0] ?? DEMO_QUESTIONS[0];
+  step(n, "FAULT-INJECTION DEMO (labelled test, not a real answer): one figure is altered on purpose before the verifier runs");
+  console.log(dim("   The gateway (DEMO_FAULT_INJECTION=1) asks the engine to change one figure in the model's answer, then the"));
+  console.log(dim("   verifier checks it as usual. Expected: withheld (unverified), free, transfer never submitted, audit flag set."));
+  console.log(`\n   ${bold("Q:")} ${question} ${dim("(fault_injection: true)")}`);
+  const before = await balance(account.address);
+  const res = await pay(endpoint, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ question, fault_injection: true }) });
+  const body = (await res.json().catch(() => ({}))) as any;
+  if (res.status === 400) console.log(red(`   HTTP 400: ${body.error ?? ""}`));
+  const receipt = res.headers.get("payment-response") ? decodePaymentResponseHeader(res.headers.get("payment-response")!) : null;
+  const after = await balance(account.address);
+  const f = body.fault_injection;
+  if (f) console.log(`   altered figure: ${f.applied ? `${bold(String(f.original))} → ${bold(String(f.injected))}` : dim(`none (${f.reason ?? "not applied"})`)}`);
+  console.log(`   ${bold("A:")} ${body.status === "unverified" ? "(withheld)" : body.answer ?? "(none)"} ${dim(body.reason ?? "")}`);
+  console.log(`   verdict: ${body.status}; ${body.billable ? red("CHARGED") : green("FREE")} ${dim(body.billing_reason ?? "")}`);
+  if (before !== null && after !== null) console.log(`   balance: ${ccd(before)} → ${ccd(after)} (${after === before ? "unchanged" : `-${ccd(before - after)}`})`);
+
+  let auditFlag: boolean | null = null;
+  if (body.audit_url) {
+    const own = await fetchOwnRecord(body.audit_url, body.receipt_token);
+    const view = (await (await fetch(body.audit_url)).json().catch(() => null)) as any; // the public view
+    auditFlag = view?.public?.fault_injection === true;
+    if (own) console.log(`   audit: ${body.audit_url} #${own.seq} ${dim(`(${own.settlement_status}; public record shows fault_injection: ${auditFlag})`)}`);
+  }
+  const { ok, checks } = faultOutcome({ httpStatus: res.status, body, transaction: receipt?.transaction, balanceBefore: before, balanceAfter: after, auditFlag });
+  for (const c of checks) console.log(`   ${c.ok ? green("✓") : red("✗")} ${c.name}`);
+  console.log(ok ? green("   Fault-injection demo passed: the verifier withheld the invented figure and nothing was charged.") : red("   Fault-injection demo FAILED."));
+  if (!ok) process.exitCode = 1;
 }
 
 /**

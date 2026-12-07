@@ -17,6 +17,7 @@ class Settings:
     internal_api_key: str = ""   # when set, /api/* (except health) needs the X-Internal-Key header
     release: str = ""            # deployed git commit, recorded in answers for the audit trail
     strict_verify: bool = True   # VERIFY_MODE=strict (default; what paid answers need) or lenient
+    demo_fault_injection: bool = False  # DEMO_FAULT_INJECTION=1: honour the gateway's fault-injection demo flag
     max_upload_mb: int = 25
     max_pages: int = 600
     top_k: int = 10
@@ -55,4 +56,5 @@ def load_settings(env=None):
         internal_api_key=env.get("INTERNAL_API_KEY", "").strip(),
         release=(env.get("RELEASE") or env.get("RENDER_GIT_COMMIT") or "").strip()[:40],
         strict_verify=verify_mode == "strict",
+        demo_fault_injection=env.get("DEMO_FAULT_INJECTION", "").strip() == "1",
     )

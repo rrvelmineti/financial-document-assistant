@@ -6,7 +6,7 @@
 import type { PaymentPayload } from "@x402/core/types";
 import { decodePaymentSignatureHeader } from "@x402/core/http";
 import { type AuditRecord, sha256Hex } from "./audit.js";
-import { billingReason, type EngineResult, isBillable } from "./billing.js";
+import { billingReason, type EngineResult, FAULT_NOTICE, isBillable } from "./billing.js";
 import type { Config } from "./config.js";
 
 /** Everything known about a request when the answer is ready, waiting for the settlement outcome. */
@@ -19,12 +19,12 @@ export type Transport = "http" | "mcp";
 export const QUESTION_MIN = 3;
 export const QUESTION_MAX = 1000;
 
-export function parseAsk(body: unknown): { question: string; documentIds: number[] | null } | { error: string } {
+export function parseAsk(body: unknown): { question: string; documentIds: number[] | null; faultInjection: boolean } | { error: string } {
   const b = (body ?? {}) as Record<string, unknown>;
   const question = typeof b.question === "string" ? b.question.trim() : "";
   const documentIds = Array.isArray(b.document_ids) ? b.document_ids.filter(Number.isInteger) : null;
   if (question.length < QUESTION_MIN || question.length > QUESTION_MAX) return { error: `question must be ${QUESTION_MIN} to ${QUESTION_MAX} characters.` };
-  return { question, documentIds };
+  return { question, documentIds, faultInjection: b.fault_injection === true };
 }
 
 /** The buyer's account, from a Concordium x402 payment payload. */
@@ -81,11 +81,13 @@ export function paymentFields(config: Config, payload: PaymentPayload | null | u
 }
 
 /** Ask the engine. Throws on a network error, a timeout or a non-2xx answer. */
-export async function callEngine(config: Config, engineFetch: typeof fetch, question: string, documentIds: number[] | null): Promise<EngineResult> {
+export async function callEngine(
+  config: Config, engineFetch: typeof fetch, question: string, documentIds: number[] | null, opts: { faultInjection?: boolean } = {},
+): Promise<EngineResult> {
   const r = await engineFetch(`${config.engineUrl}/api/ask`, {
     method: "POST",
     headers: { "content-type": "application/json", ...(config.internalApiKey ? { "x-internal-key": config.internalApiKey } : {}) },
-    body: JSON.stringify({ question, document_ids: documentIds }),
+    body: JSON.stringify({ question, document_ids: documentIds, ...(opts.faultInjection ? { fault_injection: true } : {}) }),
     signal: AbortSignal.timeout(config.engineTimeoutMs), // a sleeping free-plan engine takes ~50 s to wake
   });
   if (!r.ok) throw new Error(`engine answered HTTP ${r.status}`);
@@ -150,5 +152,12 @@ export function publicBody(config: Config, id: string, result: EngineResult, rec
     model: result.model ?? null,
     verifier_version: result.verifier_version ?? null,
     verification: result.verification ?? null,
+    ...(result.fault_injection ? { fault_injection: { notice: FAULT_NOTICE, ...result.fault_injection } } : {}),
   };
+}
+
+/** The audit record's fault-injection entry, for a request that asked for the demo. */
+export function faultFields(result: EngineResult | null): NonNullable<AuditRecord["fault_injection"]> {
+  const f = result?.fault_injection;
+  return { requested: true, applied: f?.applied ?? false, original: f?.original ?? null, injected: f?.injected ?? null, reason: f?.reason ?? null };
 }

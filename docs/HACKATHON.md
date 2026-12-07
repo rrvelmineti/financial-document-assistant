@@ -145,6 +145,7 @@ All on Concordium testnet. The [README](../README.md#live-links-testnet) has the
    - The questions and their three-run stability check are in `docs/DEMO-QUESTIONS.md`.
    - Optional, `npm run mcp-ask -- --demo`: the same purchase as an MCP client (tool `ask_verified`), one charged and one free.
    - Optional, `npm run demo -- --negative`: a fake seller that is not in the registry and an impostor on the registered endpoint with the wrong `payTo`. Both are refused before signing, 0 signatures, balance unchanged.
+   - Optional, `npm run demo -- --fault` (labelled fault-injection demo, needs `DEMO_FAULT_INJECTION=1` on the gateway and the engine): the engine alters one figure in the model's answer before the verifier runs. The verifier withholds it: `unverified`, free, transfer never submitted, audit record flagged `fault_injection: true`.
 4. **2:10–2:40, accountability.** Open `/dashboard` (the latest records, charged or free, with CCDExplorer links), then one `/audit/<id>` record and run `npm run audit:verify` (chain intact). Mention the append-only trigger.
 5. **2:40–3:00, path to mainnet** (below).
 

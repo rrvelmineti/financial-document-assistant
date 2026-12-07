@@ -54,6 +54,8 @@ export interface Config {
   adminToken: string;
   /** The CIS-8004 registry the agent is registered in (TRUSTED_REGISTRY); on the same chain as `network`. */
   trustedRegistry: Registry;
+  /** DEMO_FAULT_INJECTION=1: buyers may ask for the labelled fault-injection demo. Off by default. */
+  demoFaultInjection: boolean;
 }
 
 function required(env: NodeJS.ProcessEnv, name: string): string {
@@ -97,5 +99,6 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
     demoBuyerAddress: env.DEMO_BUYER_ADDRESS?.trim() || "",
     adminToken: env.ADMIN_TOKEN?.trim() || "",
     trustedRegistry,
+    demoFaultInjection: env.DEMO_FAULT_INJECTION?.trim() === "1",
   };
 }

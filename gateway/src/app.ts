@@ -20,8 +20,8 @@ import { ExactConcordiumScheme } from "@x402/concordium/exact/server";
 import { getExplorerTxUrl } from "@x402/concordium";
 import { type AuditRecord, type AuditStore, type SettlementStatus } from "./audit.js";
 import { accessFrom, newReceipt, RECEIPT_HEADER, viewOf } from "./privacy.js";
-import { auditBase, callEngine, type Draft, emptyResult, parseAsk, payerFromHeader, paymentFields, publicBody, resultFields } from "./ask.js";
-import type { EngineResult } from "./billing.js";
+import { auditBase, callEngine, type Draft, emptyResult, faultFields, parseAsk, payerFromHeader, paymentFields, publicBody, resultFields } from "./ask.js";
+import { type EngineResult, guardFaultInjection } from "./billing.js";
 import type { Config } from "./config.js";
 import { badgeChecker, DASHBOARD_RECORDS, renderDashboard } from "./dashboard.js";
 import { MCP_PATH, MCP_TOOL, mcpRouter } from "./mcp.js";
@@ -207,16 +207,21 @@ export function createApp({ config, facilitator, audit, engineFetch = fetch, age
   app.post("/ask", async (req, res) => {
     const parsed = parseAsk(req.body);
     if ("error" in parsed) return void res.status(400).json({ error: parsed.error }); // >= 400: not settled
-    const { question, documentIds } = parsed;
+    const { question, documentIds, faultInjection } = parsed;
+    if (faultInjection && !config.demoFaultInjection) {
+      // >= 400: not settled, so nothing is charged.
+      return void res.status(400).json({ error: "Fault injection is a demo switch and is off on this gateway (DEMO_FAULT_INJECTION). You have not been charged." });
+    }
     const id = randomUUID();
     const { payload } = payerFromHeader(req.header("payment-signature") ?? req.header("x-payment"));
-    const base = auditBase(config, { id, question, documentIds, transport: "http" });
+    const base = { ...auditBase(config, { id, question, documentIds, transport: "http" }), ...(faultInjection ? { fault_injection: faultFields(null) } : {}) };
     const payment = paymentFields(config, payload);
     const receipt = newReceipt();
 
     let result: EngineResult;
     try {
-      result = await callEngine(config, engineFetch, question, documentIds);
+      result = await callEngine(config, engineFetch, question, documentIds, { faultInjection });
+      if (faultInjection) result = guardFaultInjection(result); // never billable, whatever the engine said
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error);
       await audit.append({
@@ -230,7 +235,7 @@ export function createApp({ config, facilitator, audit, engineFetch = fetch, age
         .json({ error: "The answering engine is unavailable. You have not been charged.", audit_id: id, receipt_token: receipt.token });
     }
 
-    const draft: Draft = { ...base, result: resultFields(result), payment };
+    const draft: Draft = { ...base, ...(faultInjection ? { fault_injection: faultFields(result) } : {}), result: resultFields(result), payment };
     // If no settle hook fires (e.g. the connection drops mid-settlement), still keep a record.
     const timer = setTimeout(() => void finalize(id, "unknown"), PENDING_TTL_MS);
     timer.unref();

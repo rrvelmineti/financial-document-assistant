@@ -184,7 +184,7 @@ export function renderDashboard(d: DashboardData): string {
 <td data-label="Seq"><a class="mono" href="${esc(`${d.publicUrl}/audit/${row.id}`)}">#${row.seq}</a></td>
 <td data-label="Time" class="t">${esc(utc(pub.finished_at))}</td>
 <td data-label="Question" class="q">${question}</td>
-<td data-label="Verdict">${esc(verdictLabel({ status: pub.verdict, billable: pub.billable }))}${record?.request.transport === "mcp" ? `<br><span class="muted">via MCP</span>` : ""}</td>
+<td data-label="Verdict">${esc(verdictLabel({ status: pub.verdict, billable: pub.billable }))}${record?.request.transport === "mcp" ? `<br><span class="muted">via MCP</span>` : ""}${pub.fault_injection ? `<br><span class="pill warn" title="A figure was altered on purpose before verification, to show the verifier withholding it. Never charged.">fault-injection demo</span>` : ""}</td>
 <td data-label="Charge"><span class="pill ${charge.charged ? "paid" : "free"}">${esc(charge.text)}</span></td>
 <td data-label="CCDExplorer">${txCell}</td>
 <td data-label="Record hash">${hash(row.record_hash)}</td>

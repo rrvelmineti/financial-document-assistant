@@ -191,6 +191,29 @@ runs the demo and then a step 6 with two fake sellers. Each answers with a valid
 
 The step prints the signatures made with the buyer's key (0), the signed payments the fakes received (0), and the buyer's balance before and after (unchanged), and exits non-zero if any of these fail. `npm run negative` runs only this step. With `CCD_SUBMIT=wallet-proxy`, balances are read over HTTPS.
 
+### Fault-injection demo (labelled test)
+
+This shows the verifier withholding an invented figure. It is off by default. To run it, set
+`DEMO_FAULT_INJECTION=1` on **both** the gateway and the engine in Render. The gateway forwards the request; the
+engine alters the figure only if it allows it too. Then run:
+
+```bash
+npm run demo -- --fault
+```
+
+After the demo questions, the buyer asks the first one again with `fault_injection: true`. The engine changes one
+figure in the model's answer (the step prints the original and altered figure) before the verifier runs. Expect:
+
+- verdict `unverified`, no answer, and the reason names the altered figure;
+- free (`billable: false`, charge 0), no settlement transaction, balance unchanged;
+- the audit record's public half carries `fault_injection: true`, and the dashboard labels the row
+  "fault-injection demo".
+
+The step exits non-zero if any of these fail. A fault-injected request is never charged: if the engine did not
+alter anything, the gateway withholds the answer itself. With the switch off, the gateway refuses
+`fault_injection` with HTTP 400, also free. Unset `DEMO_FAULT_INJECTION` (or set it to `0`) after the demo. Over MCP the flag
+is not offered.
+
 ## 5. Check the audit log
 
 ```bash

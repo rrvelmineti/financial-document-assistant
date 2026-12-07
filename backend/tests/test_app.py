@@ -17,7 +17,7 @@ from sqlalchemy import create_engine, text
 from app import gemini
 from app import main as main_module
 from app import sources
-from app.answer import LENIENT_VERIFIER_VERSION, NOT_FOUND, VERIFIER_VERSION, build_prompt, verify
+from app.answer import LENIENT_VERIFIER_VERSION, NOT_FOUND, VERIFIER_VERSION, build_prompt, inject_fault, verify
 from app.config import load_settings
 from app.documents import DocumentError, Page, chunk_pages, page_context, read_pages
 from app.embeddings import HashingEmbedder
@@ -320,6 +320,59 @@ class InternalKeyTests(AppTestCase):
     def test_key_is_read_from_the_environment(self):
         self.assertEqual(load_settings({"INTERNAL_API_KEY": " k "}).internal_api_key, "k")
         self.assertEqual(load_settings({}).internal_api_key, "")
+
+
+class FaultInjectionTests(AppTestCase):
+    """The clearly labelled demo: alter one figure in the model's answer before the verifier runs."""
+
+    def ask(self, **body):
+        return self.client.post("/api/ask", json={"question": "What was net income?", **body}).json()
+
+    def test_an_altered_figure_is_withheld_by_the_verifier(self):
+        self.settings = replace(self.settings, demo_fault_injection=True)
+        self.client_with(NET_INCOME)
+        self.upload()
+        r = self.ask(fault_injection=True)
+        self.assertEqual((r["status"], r["answer"]), ("unverified", None))
+        fault = r["fault_injection"]
+        self.assertEqual((fault["applied"], fault["original"]), (True, "3,260"))
+        self.assertNotEqual(fault["injected"], fault["original"])
+        self.assertIn(fault["injected"].replace(",", ""), r["reason"])     # the verifier names the invented figure
+        self.assertEqual(r["verification"]["figures_verified"], 0)
+
+    def test_the_same_answer_without_the_flag_is_verified(self):
+        self.settings = replace(self.settings, demo_fault_injection=True)
+        self.client_with(NET_INCOME)
+        self.upload()
+        r = self.ask()
+        self.assertEqual(r["status"], "answered")
+        self.assertNotIn("fault_injection", r)
+
+    def test_the_flag_is_ignored_unless_the_engine_allows_it(self):
+        self.client_with(NET_INCOME)
+        self.upload()
+        r = self.ask(fault_injection=True)
+        self.assertEqual(r["status"], "answered")
+        self.assertEqual(r["answer"], NET_INCOME["answer"])
+        self.assertFalse(r["fault_injection"]["applied"])
+        self.assertIn("off on the engine", r["fault_injection"]["reason"])
+
+    def test_off_by_default_and_read_from_the_environment(self):
+        self.assertFalse(load_settings({}).demo_fault_injection)
+        self.assertFalse(load_settings({"DEMO_FAULT_INJECTION": "true"}).demo_fault_injection)
+        self.assertTrue(load_settings({"DEMO_FAULT_INJECTION": "1"}).demo_fault_injection)
+
+    def test_the_injected_figure_is_in_no_passage_and_years_are_left_alone(self):
+        passages = [{"text": "In 2025 net income was 3,260 and costs were 3,261 and 3,262.", "context": ""}]
+        raw = {"found": True, "answer": "In 2025, net income was 3,260.", "citations": []}
+        altered, fault = inject_fault(raw, passages, "What was net income in 2025?")
+        self.assertTrue(fault["applied"])
+        self.assertEqual(fault["original"], "3,260")
+        self.assertNotIn(fault["injected"].replace(",", ""), {"3260", "3261", "3262", "2025"})
+        self.assertIn("2025", altered["answer"])
+        self.assertEqual(raw["answer"], "In 2025, net income was 3,260.")             # the input is not changed
+        self.assertFalse(inject_fault({"found": False}, passages)[1]["applied"])
+        self.assertFalse(inject_fault({"found": True, "answer": "No figures here."}, passages)[1]["applied"])
 
 
 class ReviewAndUsageTests(AppTestCase):

@@ -25,6 +25,8 @@ FRONTEND = ROOT / "frontend" / "dist"
 class Ask(BaseModel):
     question: str = Field(min_length=3, max_length=1000)
     document_ids: list[int] | None = None
+    # Demo only: alter one figure in the model's answer before verification (needs DEMO_FAULT_INJECTION=1).
+    fault_injection: bool = False
 
 
 class Review(BaseModel):
@@ -85,7 +87,7 @@ def create_app(settings=None, opener=None):
     def ask(body: Ask):
         start = time.perf_counter()
         try:
-            result = answer_question(body.question, store, settings, opener, body.document_ids)
+            result = answer_question(body.question, store, settings, opener, body.document_ids, body.fault_injection)
         except gemini.AIError as exc:                     # embedding the question failed
             raise HTTPException(502, str(exc)) from None
         latency = round((time.perf_counter() - start) * 1000)

@@ -46,6 +46,8 @@ services:
         value: hashing                 # and every stored hashing vector drops out of the index
       - key: INTERNAL_API_KEY          # shared with the gateway; the engine refuses everyone else
         generateValue: true
+      - key: DEMO_FAULT_INJECTION      # "1" only for the labelled fault-injection demo (also on the gateway); unset = off
+        sync: false
 
   # Self-hosted x402 facilitator: verifies payments, sponsors fees, submits to Concordium.
   - type: web
@@ -115,4 +117,6 @@ services:
       - key: DEMO_BUYER_ADDRESS        # the demo buyer's account: its audit records are public demo data
         sync: false
       - key: ADMIN_TOKEN               # operator token that opens every audit record (secret; leave empty to disable)
+        sync: false
+      - key: DEMO_FAULT_INJECTION      # "1" only for the labelled fault-injection demo (also on the engine); unset = off
         sync: false

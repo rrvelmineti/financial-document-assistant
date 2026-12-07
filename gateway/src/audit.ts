@@ -74,6 +74,8 @@ export interface AuditRecord {
     /** Added with source links; absent in older records. */
     verification?: VerificationSummary | null;
   };
+  /** Only on records of the fault-injection demo: what the engine altered (never charged). */
+  fault_injection?: { requested: true; applied: boolean; original: string | null; injected: string | null; reason: string | null };
   payment: {
     scheme: string;
     network: string;
@@ -97,6 +99,8 @@ export interface PublicRecord {
   settlement_status: SettlementStatus;
   transaction: string | null;
   private_commitment: string;
+  /** Only on records of the fault-injection demo, so anyone can see why that answer was withheld. */
+  fault_injection?: true;
 }
 
 export interface StoredAudit {
@@ -161,6 +165,7 @@ export function sealRecord(record: AuditRecord, salt = randomBytes(32).toString(
     settlement_status: full.payment.settlement_status,
     transaction: full.payment.transaction,
     private_commitment: sha256Hex(private_json),
+    ...(full.fault_injection ? { fault_injection: true as const } : {}),
   };
   return { record_json: canonicalJson(pub), private_json };
 }

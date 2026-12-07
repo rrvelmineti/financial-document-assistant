@@ -468,3 +468,79 @@ describe("private audit: demo buyer and records written before it", () => {
     expect(verifyChain(all)).toMatchObject({ ok: true, hashed: 4, linkedOnly: 0, opened: 2 });
   });
 });
+
+describe("fault-injection demo (DEMO_FAULT_INJECTION)", () => {
+  // The fake engine stands in for the real one with DEMO_FAULT_INJECTION=1: asked to inject a fault, it alters
+  // a figure before verifying, so its verifier withholds the answer. The engine side is tested in backend/tests.
+  const engineCalls: Array<Record<string, unknown>> = [];
+  const faultyEngine = (async (url: string, init: RequestInit) => {
+    const body = JSON.parse(String(init.body));
+    engineCalls.push(body);
+    if (body.question.includes("ignores the flag")) return engineFetch(url, init); // an engine that did not alter anything
+    if (!body.fault_injection) return engineFetch(url, init);
+    return new Response(JSON.stringify({
+      status: "unverified", answer: null, citations: [], rejected_citations: [], model: "m", verifier_version: "quote-and-figure/2",
+      reason: "The answer contains figures not in the cited quotes: 4.3.",
+      fault_injection: { applied: true, original: "3.3", injected: "4.3" },
+    }), { status: 200, headers: { "content-type": "application/json" } });
+  }) as typeof fetch;
+  let faultServer: Server;
+  let faultBase: string;
+  let store: MemoryAuditStore;
+  const askWith = (url: string, body: Record<string, unknown>) =>
+    pay(`${url}/ask`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
+
+  beforeAll(async () => {
+    store = new MemoryAuditStore();
+    const app = createApp({ config: { ...config, demoFaultInjection: true }, facilitator, audit: store, engineFetch: faultyEngine, agentCard: CARD, badgeFetch });
+    faultServer = await new Promise<Server>((resolve) => { const s = app.listen(0, () => resolve(s)); });
+    faultBase = `http://127.0.0.1:${(faultServer.address() as AddressInfo).port}`;
+  });
+  afterAll(() => new Promise<void>((resolve) => faultServer.close(() => resolve())));
+
+  it("withholds the altered answer as unverified, never submits the transfer, and flags the audit record", async () => {
+    const r = await askWith(faultBase, { question: "verified: what was net income?", fault_injection: true });
+    expect(r.status).toBe(200);
+    const body = await r.json();
+    expect(engineCalls.at(-1)).toMatchObject({ fault_injection: true });
+    expect(body).toMatchObject({ status: "unverified", answer: null, billable: false, charge: { amount: "0" } });
+    expect(body.fault_injection).toMatchObject({ applied: true, original: "3.3", injected: "4.3", notice: expect.stringContaining("FAULT INJECTION DEMO") });
+    expect(facilitator.verified).toHaveLength(1);
+    expect(facilitator.settled).toHaveLength(0); // the signed transfer was never submitted
+    expect(r.headers.get("payment-response") && decodePaymentResponseHeader(r.headers.get("payment-response")!).transaction).toBeFalsy();
+    const row = (await store.get(body.audit_id))!;
+    expect(row.record.fault_injection).toEqual({ requested: true, applied: true, original: "3.3", injected: "4.3", reason: null });
+    expect(row.record.payment).toMatchObject({ settlement_status: "not_charged", transaction: null });
+    // the flag is in the public, hashed half: anyone can see why this record was withheld
+    expect(JSON.parse(row.record_json)).toMatchObject({ fault_injection: true, verdict: "unverified", billable: false });
+    const pub = await (await fetch(`${faultBase}/audit/${body.audit_id}`)).json();
+    expect(pub.public).toMatchObject({ fault_injection: true, verdict: "unverified" });
+    expect(verifyChain(await store.list(0, 100))).toMatchObject({ ok: true });
+    expect(await (await fetch(`${faultBase}/dashboard`)).text()).toContain("fault-injection demo");
+  });
+
+  it("still withholds and does not charge if the engine did not alter anything", async () => {
+    const body = await (await askWith(faultBase, { question: "verified: ignores the flag", fault_injection: true })).json();
+    expect(body).toMatchObject({ status: "unverified", answer: null, billable: false, charge: { amount: "0" } });
+    expect(facilitator.settled).toHaveLength(0);
+    expect((await store.get(body.audit_id))!.record.fault_injection).toMatchObject({ requested: true, applied: false });
+  });
+
+  it("is a normal, charged answer without the flag, and records no fault", async () => {
+    const body = await (await askWith(faultBase, { question: "verified: what was net income?" })).json();
+    expect(body).toMatchObject({ status: "answered", billable: true });
+    expect(body.fault_injection).toBeUndefined();
+    expect(facilitator.settled).toHaveLength(1);
+    expect(JSON.parse((await store.get(body.audit_id))!.record_json).fault_injection).toBeUndefined();
+  });
+
+  it("is off by default: the flag is refused with 400 and not charged", async () => {
+    const r = await ask("verified: off by default"); // control on the default gateway
+    expect(r.status).toBe(200);
+    facilitator.settled = [];
+    const refused = await askWith(base, { question: "verified: please alter a figure", fault_injection: true });
+    expect(refused.status).toBe(400);
+    expect((await refused.json()).error).toMatch(/DEMO_FAULT_INJECTION/);
+    expect(facilitator.settled).toHaveLength(0);
+  });
+});

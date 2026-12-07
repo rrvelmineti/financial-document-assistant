@@ -22,12 +22,42 @@ export interface EngineResult {
     figures_verified: number;
   };
   release?: string | null;
+  /** Present when the fault-injection demo was asked for: what the engine altered, if anything. */
+  fault_injection?: FaultInjection;
   documents?: Array<{ id: number; sha256: string }>;
   passages?: Array<Record<string, unknown>>;
   latency_ms?: number;
 }
 
+export interface FaultInjection {
+  applied: boolean;
+  original: string | null;
+  injected: string | null;
+  reason?: string;
+}
+
+export const FAULT_NOTICE =
+  "FAULT INJECTION DEMO: on the buyer's request, the engine altered one figure in the model's answer before the verifier ran. " +
+  "The verifier must withhold it, and a fault-injected request is never charged.";
+
+/**
+ * A fault-injected request is never billable, whatever the engine says. If the engine still returned an
+ * answer (it did not alter a figure, e.g. its own DEMO_FAULT_INJECTION is off), the answer is withheld here.
+ */
+export function guardFaultInjection(result: EngineResult): EngineResult {
+  const fault: FaultInjection = result.fault_injection ?? { applied: false, original: null, injected: null, reason: "The engine did not report a fault." };
+  const base = { ...result, fault_injection: fault };
+  if (result.status !== "answered") return base;
+  return {
+    ...base,
+    status: "unverified",
+    answer: null,
+    reason: `Fault-injection demo: ${fault.applied ? "the verifier passed an altered answer" : fault.reason ?? "no figure was altered"}, so the gateway withholds it. Not charged.`,
+  };
+}
+
 export function isBillable(result: EngineResult): boolean {
+  if (result.fault_injection) return false;
   return (
     result.status === "answered" &&
     typeof result.answer === "string" &&

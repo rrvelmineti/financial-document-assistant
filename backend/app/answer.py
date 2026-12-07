@@ -140,19 +140,63 @@ def verification_summary(result, version):
             "figures_checked": figures, "figures_verified": figures - int(result.get("figures_unsupported") or 0)}
 
 
-def answer_question(question, store, settings, opener=None, document_ids=None):
+def inject_fault(raw, passages, question=""):
+    """Fault-injection demo: change one figure in the model's answer, before verify() sees it.
+
+    Picks the first figure in the answer (a non-year one if there is any) and changes its last digit to the
+    nearest value that appears in no retrieved passage, no page context and not in the question, so the
+    verifier must withhold the answer. Returns (raw, fault) where fault says what was changed, if anything.
+    """
+    answer = raw.get("answer") if isinstance(raw, dict) and raw.get("found") is True else None
+    if not isinstance(answer, str):
+        return raw, {"applied": False, "original": None, "injected": None,
+                     "reason": "The model gave no answer to alter."}
+    seen = set().union(numbers_in(question), *(numbers_in(p.get("text", "")) | numbers_in(p.get("context", ""))
+                                              for p in passages))
+    matches = [m for m in NUMBER.finditer(answer) if any(ch.isdigit() for ch in m.group())]
+    matches.sort(key=lambda m: bool(YEAR.fullmatch(m.group().rstrip(".,"))))     # figures first, years last
+    for m in matches:
+        token = m.group()
+        digits = [i for i, ch in enumerate(token) if ch.isdigit()]
+        for pos in reversed(digits):
+            for step in range(1, 10):
+                changed = token[:pos] + str((int(token[pos]) + step) % 10) + token[pos + 1:]
+                if changed[0] == "0" and len(digits) > 1:
+                    continue
+                if not numbers_in(changed) or numbers_in(changed) & seen:
+                    continue
+                altered = answer[:m.start()] + changed + answer[m.end():]
+                return {**raw, "answer": altered}, {"applied": True, "original": token.rstrip(".,"),
+                                                     "injected": changed.rstrip(".,")}
+    return raw, {"applied": False, "original": None, "injected": None,
+                 "reason": "The answer has no figure that could be altered."}
+
+
+def answer_question(question, store, settings, opener=None, document_ids=None, fault_injection=False):
+    """Retrieve, ask the model, verify. `fault_injection` (the demo flag from the gateway) is honoured only
+    when the engine itself has DEMO_FAULT_INJECTION=1; the result then reports it under "fault_injection"."""
+    fault = None
+    if fault_injection and not settings.demo_fault_injection:
+        fault = {"applied": False, "original": None, "injected": None,
+                 "reason": "Fault injection is off on the engine (DEMO_FAULT_INJECTION)."}
+    with_fault = (lambda r: {**r, "fault_injection": fault}) if fault_injection else (lambda r: r)
     passages = store.search(question, settings.top_k, document_ids)
     shown = [{k: p.get(k, "") for k in ("chunk_id", "document_id", "filename", "page", "text", "context", "score")}
              for p in passages]
+    if fault_injection and fault is None:
+        fault = {"applied": False, "original": None, "injected": None, "reason": "The model did not answer."}
     if not passages:
-        return {"status": "not_found", "answer": NOT_FOUND, "citations": [], "passages": [],
-                "reason": "No documents have been uploaded yet." if not store.list_documents() else None}
+        return with_fault({"status": "not_found", "answer": NOT_FOUND, "citations": [], "passages": [],
+                           "reason": "No documents have been uploaded yet." if not store.list_documents() else None})
     if not settings.ai_enabled:
-        return {"status": "no_ai", "answer": None, "citations": [], "passages": shown,
-                "reason": "No Gemini key is set, so here are the most relevant passages instead of an answer."}
+        return with_fault({"status": "no_ai", "answer": None, "citations": [], "passages": shown,
+                           "reason": "No Gemini key is set, so here are the most relevant passages instead of an answer."})
     try:
         raw = gemini.generate_json(build_prompt(question, passages), settings.gemini_api_key,
                                    settings.gemini_model, opener)
     except gemini.AIError as exc:
-        return {"status": "error", "answer": None, "citations": [], "passages": shown, "reason": str(exc)}
-    return {**verify(raw, passages, settings.gemini_model, question, settings.strict_verify), "passages": shown}
+        return with_fault({"status": "error", "answer": None, "citations": [], "passages": shown, "reason": str(exc)})
+    if fault_injection and settings.demo_fault_injection:
+        raw, fault = inject_fault(raw, passages, question)
+    return with_fault({**verify(raw, passages, settings.gemini_model, question, settings.strict_verify),
+                       "passages": shown})

@@ -94,6 +94,8 @@ no number.
 - Prompt injection hidden in uploaded documents. The verifier limits the damage, because quotes and figures must
   come from the page, but this needs testing.
 - Dependency audit and pinned versions for the x402 and Concordium packages.
+- Keep `DEMO_FAULT_INJECTION` off on mainnet (it is off by default). The fault-injection demo is a labelled test
+  and is never charged, but a production seller should not offer it.
 
 ## 10. Funding: Concordium Grants
 

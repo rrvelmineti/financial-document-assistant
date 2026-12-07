@@ -150,6 +150,16 @@ npm run demo -- --negative
 Adds two fake sellers: one not in the registry, and an impostor that asks to be paid to another account. The
 buyer refuses both before signing anything.
 
+```bash
+npm run demo -- --fault
+```
+
+**A clearly labelled fault-injection demo**, off unless `DEMO_FAULT_INJECTION=1` is set on the gateway and the engine.
+After the five questions, the buyer asks the deficit question again with `fault_injection: true`. The engine changes
+one figure in the model's answer before the verifier runs. The verifier withholds the invented figure: the answer comes
+back `unverified` and free, the signed transfer is never submitted, and the audit record carries
+`fault_injection: true`. A fault-injected request is never charged, whatever the engine returns.
+
 **Check without running anything:** open the [dashboard](https://verifiedanswers-gateway.onrender.com/dashboard)
 and the [badge check](https://agent-registry-mcp.concordium.com/v1/check-badge/JyP9UrFVDuoLXrDcfXPYK?network=testnet),
 or replay the audit chain:

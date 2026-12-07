@@ -93,6 +93,7 @@ export function publicFields(row: StoredAudit): PublicFields {
     billable: r.result.billable,
     settlement_status: r.payment.settlement_status,
     transaction: r.payment.transaction,
+    ...(r.fault_injection ? { fault_injection: true as const } : {}),
   };
 }
 

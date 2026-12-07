@@ -73,6 +73,8 @@ question ─> embed_query ─> FAISS top_k=10 (optionally filtered by document_i
           ├─ Gemini fails (AIError) ─> error   (reason + passages)
           └─ JSON {found, answer, citations:[{passage:"P3", quote:"…"}]}
                  │
+                 (fault-injection demo only: inject_fault alters one figure in the answer here)
+                 │
                  verify(...) ─> answered | not_found | unverified
    │
    └─ response = verify result + "passages" (all retrieved) + latency_ms; logged in `questions`
@@ -141,7 +143,7 @@ requests to the model. Only rules 1–8 are enforced.
 | `GET /api/documents` | – | list of documents (no `sha256`) | – |
 | `POST /api/documents` | multipart `file` | 201 `{document, created}` (`created: false` for a duplicate) | 413 over 25 MB, 400 unreadable or unsupported file, 502 embedding failed |
 | `DELETE /api/documents/{id}` | – | 204 | 404 |
-| `POST /api/ask` | `{question: 3–1000 chars, document_ids?: int[] \| null}` | result from section 4 + `passages` + `latency_ms` + `verification` `{verifier_version, citations_checked, citations_verified, figures_checked, figures_verified}`; each citation also carries `document_sha256`, `title`, `publisher` and `source_url` | 422 validation, 502 question embedding failed |
+| `POST /api/ask` | `{question: 3–1000 chars, document_ids?: int[] \| null, fault_injection?: bool}`. `fault_injection` is the labelled demo: honoured only with `DEMO_FAULT_INJECTION=1` on the engine; the result then carries `fault_injection {applied, original, injected, reason?}` | result from section 4 + `passages` + `latency_ms` + `verification` `{verifier_version, citations_checked, citations_verified, figures_checked, figures_verified}`; each citation also carries `document_sha256`, `title`, `publisher` and `source_url` | 422 validation, 502 question embedding failed |
 | `GET /api/review-queue?limit=50` | `limit` clamped to 1–500 | unreviewed `unverified`/`not_found` questions, oldest first | – |
 | `POST /api/reviews/{question_id}` | `{decision, reviewer: 1–100 chars, note?: ≤2000}`; decision ∈ `confirmed_gap`, `answer_found`, `retrieval_miss`, `document_missing`, `other` | 201 the review (a later review replaces the earlier one) | 422 bad decision or reviewer, 404 no such question |
 | `GET /api/usage` | – | `questions`, first and last timestamps, `by_status`, `answered_share`, `withheld_share`, `not_found_share`, `median_latency_ms`, `needs_review`, `reviewed`, `awaiting_review`, `review_decisions` | – |

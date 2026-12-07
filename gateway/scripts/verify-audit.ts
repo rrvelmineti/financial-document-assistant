@@ -47,7 +47,10 @@ console.log(
     (check.linkedOnly ? `; ${check.linkedOnly} redacted v1 record(s): link to the previous record checked, hash not recomputable publicly` : ""),
 );
 const charged = rows.filter((r) => settlementOf(r) === "settled").length;
-console.log(`${charged} settled (charged), ${rows.length - charged} not charged`);
+const faults = rows.filter((r) => r.record_json && JSON.parse(r.record_json).fault_injection === true).length;
+console.log(`${charged} settled (charged), ${rows.length - charged} not charged${faults ? `; ${faults} fault-injection demo record(s), all expected free` : ""}`);
+const chargedFault = rows.find((r) => r.record_json && JSON.parse(r.record_json).fault_injection === true && settlementOf(r) === "settled");
+if (chargedFault) console.log(`FAULT-INJECTION RECORD #${chargedFault.seq} WAS CHARGED`);
 
 let ownOk = true;
 const ownId = process.env.AUDIT_ID?.trim();
@@ -62,4 +65,4 @@ if (ownId && receipt) {
       `${ownOk ? "hash, commitment and place in the chain verified" : "VERIFICATION FAILED"}`,
   );
 }
-if (!check.ok || tip !== head.record_hash || !ownOk) process.exit(1);
+if (!check.ok || tip !== head.record_hash || !ownOk || chargedFault) process.exit(1);
