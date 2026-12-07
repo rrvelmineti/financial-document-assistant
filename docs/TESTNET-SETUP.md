@@ -134,8 +134,9 @@ If you later change `PUBLIC_URL`, the price or the card text, repeat steps 2 to 
 ## 3b. Make the identity proofs on `/prove` (you, in Chrome)
 
 The gateway's `/prove` page asks your Concordium Wallet for Web for a zero-knowledge proof about the identity behind an
-account. It uses range proofs only: **18 or over**, and **ID document valid for at least 90 more days**. Nothing is
-revealed. The proof is bound to how it will be used (x402 issue #4182):
+account. It uses range proofs only: **18 or over** (`PROOF_FACTS=adult`, the default) and, if you set
+`PROOF_FACTS=adult,id-document-valid`, also **ID document valid for at least 90 more days**. Nothing is revealed.
+The proof is bound to how it will be used (x402 issue #4182):
 - the **seller** proof is bound to the gateway's origin and its payTo account;
 - the **buyer** proof is bound to the buyer's account.
 
@@ -160,13 +161,18 @@ Both accounts must be in your Concordium Wallet for Web.
 8. Send both files to be committed: `gateway/concordium-proof.json` and `buyer/proofs/demo-buyer.json`. They contain
    no personal data, only range proofs and a credential id that is public on chain.
 
-If step 5 fails with *The wallet could not make the proof*, the likely cause is the ID-document fact:
+The committed seller proof, `gateway/concordium-proof.json`, is adult-only (made 7 December 2026). The seller's test
+identity has no ID-document expiry date, so `PROOF_FACTS` defaults to `adult` on the gateway, for the buyer and in
+`render.yaml`. An adult proof does not run out (`validTo: null`). Make it again only if the gateway's origin
+(`PUBLIC_URL`) or the payTo account changes: the proof is bound to both.
+
+To also require the ID-document fact, set `PROOF_FACTS=adult,id-document-valid` on the gateway and for the buyer, and
+make new proofs. If step 5 then fails with *The wallet could not make the proof*, the likely cause is that fact:
 - your identity has no ID-document expiry date (it is optional at the test identity provider), or
 - your document expires within 90 days.
 
-Click **Make an adult-only proof instead**. Then set `PROOF_FACTS=adult` on the gateway and for the buyer.
-
-The proof's `validTo` is the date the ID-document fact runs out. Make new proofs before then.
+Click **Make an adult-only proof instead** and keep `PROOF_FACTS=adult`. With the ID-document fact, the proof's
+`validTo` is the date that fact runs out; make new proofs before then.
 
 ## 4. Buy (you run the demo)
 
@@ -377,7 +383,7 @@ Without the database the engine and gateway can't start, so the demo stops worki
 | `policy_recipient_not_allowed` from the facilitator | `SELLER_ADDRESS` differs between the gateway and the facilitator. |
 | Buyer says `payTo … is not the agentWallet` | The gateway's `SELLER_ADDRESS` is not the registered agent's wallet. Use the same seller account for both. |
 | Buyer says `seller_identity_not_verified: no seller proof at …/.well-known/concordium-proof.json (HTTP 404)` | No seller proof is deployed. Make one on `/prove` (section 3b), commit it as `gateway/concordium-proof.json`, and deploy. |
-| Buyer says `seller_identity_not_verified: does not prove id-document-valid …` | The proof is adult-only, or its ID-document date (`validTo`) has passed. Make a new proof on `/prove`, or set `PROOF_FACTS=adult` for the buyer (and on the gateway for `/try`). |
+| Buyer says `seller_identity_not_verified: does not prove id-document-valid …` | `PROOF_FACTS` asks for `id-document-valid`, but the proof is adult-only (the committed one is) or its `validTo` has passed. Set `PROOF_FACTS=adult` (the default) for the buyer and on the gateway for `/try`, or make a new two-fact proof on `/prove`. |
 | Buyer says `seller_identity_not_verified: the challenge is not sha256(…)` | The proof was made for another origin or payTo account. Make it again on the live gateway's `/prove`, from the seller account. |
 | Badge check `hash_matches_on_chain: false` | The card changed after pinning. Run `npm run pin` again once the deploy finishes. |
 | gRPC `UNAVAILABLE` from the scripts or buyer | Your network blocks port 20000. Try another network. |

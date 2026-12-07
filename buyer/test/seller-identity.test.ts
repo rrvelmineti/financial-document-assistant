@@ -5,6 +5,7 @@ import { describe, expect, it } from "vitest";
 import { checkSellerIdentity, type PurchaseEvent } from "../src/purchase.js";
 import type { RegisteredSeller } from "../src/registry.js";
 import { sellerProofChecker, sellerProofUrl } from "../src/seller-identity.js";
+import { LIVE_ORIGIN, LIVE_PAY_TO, realSellerProof, recordedVerifier } from "./fixtures/identity/real.js";
 import { ACCOUNT, fakeVerifier, NETWORK, ORIGIN, sellerProof, TODAY } from "./fixtures/identity/synthetic.js";
 
 const ENDPOINT = `${ORIGIN}/ask`;
@@ -25,7 +26,7 @@ describe("the seller proof check", () => {
     const host = proofHost(sellerProof());
     const v = fakeVerifier();
     const r = await sellerProofChecker({ fetchImpl: host.fetchImpl, verifierFetch: v.fetchImpl, now: () => TODAY }, {})(ENDPOINT, ACCOUNT, NETWORK);
-    expect(r).toMatchObject({ ok: true, proofUrl: `${ORIGIN}/.well-known/concordium-proof.json`, facts: ["adult", "id-document-valid"], required: ["adult", "id-document-valid"] });
+    expect(r).toMatchObject({ ok: true, proofUrl: `${ORIGIN}/.well-known/concordium-proof.json`, facts: ["adult", "id-document-valid"], required: ["adult"] });
     expect(host.asked).toEqual([`${ORIGIN}/.well-known/concordium-proof.json`]);
   });
 
@@ -37,11 +38,22 @@ describe("the seller proof check", () => {
     expect([host.asked.length, v.calls.length]).toEqual([1, 1]);
   });
 
-  it("takes PROOF_FACTS from the environment: an adult-only seller proof passes only with PROOF_FACTS=adult", async () => {
+  it("takes PROOF_FACTS from the environment: an adult-only proof passes by default, not with PROOF_FACTS=adult,id-document-valid", async () => {
     const adultOnly = proofHost(sellerProof({ facts: ["adult"] }));
     const opts = { fetchImpl: adultOnly.fetchImpl, verifierFetch: fakeVerifier().fetchImpl, now: () => TODAY };
-    expect((await sellerProofChecker(opts, {})(ENDPOINT, ACCOUNT, NETWORK)).reason).toMatch(/does not prove id-document-valid/);
-    expect((await sellerProofChecker(opts, { PROOF_FACTS: "adult" })(ENDPOINT, ACCOUNT, NETWORK)).ok).toBe(true);
+    expect(await sellerProofChecker(opts, {})(ENDPOINT, ACCOUNT, NETWORK)).toMatchObject({ ok: true, required: ["adult"] });
+    expect((await sellerProofChecker(opts, { PROOF_FACTS: "adult,id-document-valid" })(ENDPOINT, ACCOUNT, NETWORK)).reason).toMatch(/does not prove id-document-valid/);
+  });
+
+  it("accepts the real seller proof served by the live gateway (verifier answer recorded)", async () => {
+    const host = proofHost(realSellerProof());
+    const v = recordedVerifier();
+    const r = await sellerProofChecker({ fetchImpl: host.fetchImpl, verifierFetch: v.fetchImpl, now: () => TODAY }, {})(`${LIVE_ORIGIN}/ask`, LIVE_PAY_TO, NETWORK);
+    expect(r).toMatchObject({ ok: true, facts: ["adult"], issuer: 0, validTo: null, account: LIVE_PAY_TO, proofUrl: `${LIVE_ORIGIN}/.well-known/concordium-proof.json` });
+    expect(host.asked).toEqual([`${LIVE_ORIGIN}/.well-known/concordium-proof.json`]);
+    // the same proof does not vouch for another payTo
+    const other = await sellerProofChecker({ fetchImpl: proofHost(realSellerProof()).fetchImpl, verifierFetch: v.fetchImpl, now: () => TODAY }, {})(`${LIVE_ORIGIN}/ask`, ACCOUNT, NETWORK);
+    expect(other.ok).toBe(false);
   });
 
   it("fails on a missing or unreadable proof, without asking the verifier", async () => {

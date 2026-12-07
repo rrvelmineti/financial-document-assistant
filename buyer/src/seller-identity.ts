@@ -6,7 +6,7 @@
  * verifier check the zero-knowledge proofs against the chain, and checks that the credential belongs to the payTo
  * account (which the registry checks already tied to the on-chain agentWallet). Missing or invalid: no payment.
  *
- * Env: PROOF_FACTS (default adult,id-document-valid), CONCORDIUM_VERIFIER_URL (default the hosted testnet verifier).
+ * Env: PROOF_FACTS (default adult; adult,id-document-valid also requires a valid ID document), CONCORDIUM_VERIFIER_URL (default the hosted testnet verifier).
  */
 import { type Check, DEFAULT_VERIFIER_URL, type Fact, parseFacts, type ProofResult, SELLER_PROOF_PATH, verifyProof } from "./identity.js";
 

@@ -23,7 +23,8 @@ import { AccountAddress } from "@concordium/web-sdk";
 
 export const IDENTITY_FACTS = ["adult", "id-document-valid"] as const;
 export type Fact = (typeof IDENTITY_FACTS)[number];
-export const DEFAULT_FACTS: Fact[] = ["adult", "id-document-valid"];
+/** The default: adult only. The seller's test identity has no ID-document expiry date; PROOF_FACTS=adult,id-document-valid adds it. */
+export const DEFAULT_FACTS: Fact[] = ["adult"];
 
 /** Concordium's hosted Web3 ID verifier on testnet (concordium-web3id/services/web3id-verifier). */
 export const DEFAULT_VERIFIER_URL = "https://web3id-verifier.testnet.concordium.com/v0/verify";

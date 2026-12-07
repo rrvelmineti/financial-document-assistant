@@ -1,0 +1,23 @@
+{
+  "recorded": "2026-12-07",
+  "request": "POST https://web3id-verifier.testnet.concordium.com/v0/verify with seller-proof.json presentation",
+  "status": 200,
+  "body": {
+    "block": "8366fe43fde4b3c6290dfc82d0982824e9d2c7f74d0c0f5f124b40a5e8ced555",
+    "blockTime": "2026-12-07T22:03:25.033Z",
+    "challenge": "6170cf9850c2c542043aa797499572ee4b1586fd296a462b632b452d3f597d13",
+    "credentialStatements": [
+      {
+        "id": "did:ccd:testnet:cred:a5194769dcc3a354945b9aa8b448c447d4d277b3a3d8ec21e048a4472e4b6751f057aa3e5df6da96e2576c8d9b337023",
+        "statement": [
+          {
+            "attributeTag": "dob",
+            "lower": "18000101",
+            "type": "AttributeInRange",
+            "upper": "20081208"
+          }
+        ]
+      }
+    ]
+  }
+}

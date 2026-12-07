@@ -1,5 +1,7 @@
 /** GET /prove: the page, the wallet helper, the server-built proof request and the server-side check. */
+import { readFileSync } from "node:fs";
 import type { AddressInfo } from "node:net";
+import { resolve } from "node:path";
 import type { Server } from "node:http";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import type { FacilitatorClient } from "@x402/core/server";
@@ -9,9 +11,10 @@ import { loadConfig } from "../src/config.js";
 import { sellerChallenge } from "../src/identity.js";
 import { PROVE_CSP, PROVE_JS } from "../src/prove.js";
 import { pageEvent } from "../src/try.js";
+import { LIVE_ORIGIN, LIVE_PAY_TO } from "./fixtures/identity/real.js";
 import { ACCOUNT, buyerProof, fakeVerifier, NETWORK, ORIGIN, OTHER_ACCOUNT, sellerProof, TODAY } from "./fixtures/identity/synthetic.js";
 
-const config = loadConfig({ ENGINE_URL: "http://engine.test", FACILITATOR_URL: "http://fac.test", SELLER_ADDRESS: ACCOUNT, PUBLIC_URL: `${ORIGIN}/`, NETWORK, CONCORDIUM_VERIFIER_URL: "https://verifier.test/v0/verify" });
+const config = loadConfig({ ENGINE_URL: "http://engine.test", FACILITATOR_URL: "http://fac.test", SELLER_ADDRESS: ACCOUNT, PUBLIC_URL: `${ORIGIN}/`, NETWORK, CONCORDIUM_VERIFIER_URL: "https://verifier.test/v0/verify", PROOF_FACTS: "adult,id-document-valid" });
 const verifier = fakeVerifier();
 const facilitator = { getSupported: async () => ({ kinds: [], extensions: [], signers: {} }) } as unknown as FacilitatorClient;
 
@@ -141,6 +144,18 @@ describe("GET /.well-known/concordium-proof.json", () => {
     expect(res.status).toBe(200);
     expect(res.headers.get("content-type")).toContain("application/json");
     expect(Buffer.from(await res.arrayBuffer()).equals(bytes)).toBe(true);
+  });
+
+  it("by default serves the committed seller proof (gateway/concordium-proof.json), bound to the live origin and payTo", async () => {
+    const live = loadConfig({ ENGINE_URL: "http://engine.test", FACILITATOR_URL: "http://fac.test", SELLER_ADDRESS: LIVE_PAY_TO, PUBLIC_URL: LIVE_ORIGIN, NETWORK });
+    expect(live.sellerProofPath).toBe(resolve(import.meta.dirname, "../concordium-proof.json"));
+    const bytes = readFileSync(live.sellerProofPath);
+    const res = await serve(bytes);
+    expect(Buffer.from(await res.arrayBuffer()).equals(bytes)).toBe(true);
+    const file = JSON.parse(bytes.toString("utf8"));
+    expect(live.proofFacts).toEqual(["adult"]); // the default, which the committed (adult-only) proof meets
+    expect(file).toMatchObject({ origin: LIVE_ORIGIN, payTo: LIVE_PAY_TO, network: NETWORK, facts: live.proofFacts, validTo: null });
+    expect(file.challenge).toBe(sellerChallenge(NETWORK, LIVE_ORIGIN, LIVE_PAY_TO));
   });
 
   it("is 404 until a proof is made, and listed in the service index", async () => {

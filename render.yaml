@@ -130,10 +130,11 @@ services:
         value: "20"
       - key: TRY_MIN_BALANCE_CCD       # below this the page shows "demo paused"
         value: "5"
-      # Zero-knowledge identity proofs (GET /prove; identity.ts). Facts the proofs must show: "adult,id-document-valid"
-      # (default) or "adult" when the identity has no ID-document expiry date.
+      # Zero-knowledge identity proofs (GET /prove; identity.ts). Facts the proofs must show: "adult" (the default; the
+      # seller's test identity has no ID-document expiry date) or "adult,id-document-valid" for an identity that has one.
+      # The committed seller proof (gateway/concordium-proof.json) is adult-only. /try passes this to its buyer.
       - key: PROOF_FACTS
-        value: "adult,id-document-valid"
+        value: "adult"
       # Audit-head anchoring runs off the gateway: the owner runs `npm run audit:anchor` at checkpoints with the seller
       # key on their own machine. Never set SELLER_PRIVATE_KEY here (it controls the registry entry). The periodic job
       # (AUDIT_ANCHOR_INTERVAL_MINUTES + a dedicated ANCHOR_ADDRESS / ANCHOR_PRIVATE_KEY) is for production and stays unset.

@@ -63,7 +63,7 @@ export interface Config {
    * registry entry and stays off this internet-facing server.
    */
   anchor: { intervalMinutes: number; address: string; privateKey: string } | null;
-  /** PROOF_FACTS: the identity facts proofs must show (default adult,id-document-valid); /prove asks for these. */
+  /** PROOF_FACTS: the identity facts proofs must show (default adult; adult,id-document-valid to also require a valid ID document); /prove asks for these. */
   proofFacts: Fact[];
   /** CONCORDIUM_VERIFIER_URL: Concordium's Web3 ID verifier (default: the hosted testnet one). */
   verifierUrl: string;

@@ -1,0 +1,61 @@
+{
+  "version": 1,
+  "type": "concordium-x402-seller-proof",
+  "network": "ccd:4221332d34e1694168c2a0c0b3fd0f27",
+  "facts": [
+    "adult"
+  ],
+  "binding": "concordium-x402-seller-proof:v1|ccd:4221332d34e1694168c2a0c0b3fd0f27|https://verifiedanswers-gateway.onrender.com|2z8naD6nBRhyKWaXTvk1xS68EbjEUyhgFWbkDFbWWjCmUKQH2U",
+  "challenge": "6170cf9850c2c542043aa797499572ee4b1586fd296a462b632b452d3f597d13",
+  "created": "2026-12-07T21:34:16.489Z",
+  "validTo": null,
+  "issuers": [
+    0,
+    2,
+    3,
+    4,
+    5
+  ],
+  "verifier": "https://web3id-verifier.testnet.concordium.com/v0/verify",
+  "presentation": {
+    "presentationContext": "6170cf9850c2c542043aa797499572ee4b1586fd296a462b632b452d3f597d13",
+    "proof": {
+      "created": "2026-12-07T21:34:15.635Z",
+      "proofValue": [],
+      "type": "ConcordiumWeakLinkingProofV1"
+    },
+    "type": "VerifiablePresentation",
+    "verifiableCredential": [
+      {
+        "credentialSubject": {
+          "id": "did:ccd:testnet:cred:a5194769dcc3a354945b9aa8b448c447d4d277b3a3d8ec21e048a4472e4b6751f057aa3e5df6da96e2576c8d9b337023",
+          "proof": {
+            "created": "2026-12-07T21:34:15.635Z",
+            "proofValue": [
+              {
+                "proof": "b8938dc73398ad92fc7fad16d95c52f9ae2245569007897c00253e07cbee42a02ea843bed355cbc55ccb5250d5d3505ba24e52e25c4c1296a901572ad86a29daeb147c8852b1af4d04b14ef2723011f8ab95a498c19cdc1b4389af1d0decc9fb99b69c2a6a48452ac02a8d5e797a48d0765458f8c5d5fcb3450d187841a4366fb3618428b88481f555bc08d823735cddae326410509d96dcd1089a67bd5672abef1999baaf36aaae23c55b6fb75d8d662f65b7a06b66891fa183326d9faf6e3f2e19de56fd0f405bf39fc7c662906ae68c40054a2091939c834fa242465f33f40f16ac23a43dc7edea3f25293b3938f85bfdfb19aaa19a70b28e330d11a1b6a61e3365930714497360bc04ecbfce9f67f8efd4c317c21a4f84d82ddc05928d7400000007b7f7e45cef7070b4c489a95dd2ea682aad0965c04ef1f72f2a59dfae349a3ee4d9742b989327ab84bb05b8daa642417c86436d8e8b38e845cc3426cf7729915192144e0c915f7deace18f6b4d1cdef8c47e487072806211583983082188a4bf0b6b0397e42e31f85cd28738f89aa7d92a16a4125540c0bfedea1c0956d3287b2f8f7eb096bc6ef3989ae542f6f95710282202fc0272b208574ae3a131e221f67544e491705c38b39a8e92a3f8579101c01462ceb8ffa3978d4267b60da880ff18268be2d8e4e4705714767216b81760d7dc49cbfbd497b8f747af305e49ede5ed670154e4cba9532be4a8a5c14dbd4c9aea3e73e9fc2ef463b2ada967d34756acfb6faff4b2fef8f4606639473990511aecab18cb76537c86ea0fada443ad5518956b2146d07768ad12c3759537d4866b55aa30ad1108426d2cb202ebc8136dadcaeb15ce9ff159926cfa41758d791cfb995797630ed778282a93d3962f1551a4f0892e1aacc6f9a99b8f358bff1301817f3c44ca2f9aba7349e5974a5a487e5acdfb9035003a26906ba87db059131792121b12aa23f34c33b275deba74330d89854ea327f0122607e10055e52f770e1b7f656283c93b6a25503efe0b1ed9511157926031a38ad6e45f20fbad066ab990e476bc74d5510e2c098bb2ed949684bad65d3e4ef6d6f3c26e343bbc97f4efbf7fd5c60218e4facf34f2d7b394f7395931e76311df7fc6bebd2afc2e8795bde999b4a7fdb4496cde08e552916a1fc267140274776913d8282139a5d3f2ba60ab597c51ec4835f83df3e03d48bcd0792ac1102bbf591ebe644fb47da173d3ac568ea87752f92c693fa9e32c4d7f97401bdc75b4acde7ee34173c67a3afd9884193e44e6ee28d5de0f834a4a91940c2c6bcae9f319e925e90b440a194ec262de05a42d8b9dcf72a76872838f9d3313cc01ffbf532ac929e6fa9017aaf2b053f0ba6a37c409a46deaa75f23450443750d62f0d33b35a0773ceca947425d0b6277403433e31cb854fcdc57932d0ccea405b",
+                "type": "AttributeInRange"
+              }
+            ],
+            "type": "ConcordiumZKProofV3"
+          },
+          "statement": [
+            {
+              "attributeTag": "dob",
+              "lower": "18000101",
+              "type": "AttributeInRange",
+              "upper": "20081208"
+            }
+          ]
+        },
+        "issuer": "did:ccd:testnet:idp:0",
+        "type": [
+          "VerifiableCredential",
+          "ConcordiumVerifiableCredential"
+        ]
+      }
+    ]
+  },
+  "origin": "https://verifiedanswers-gateway.onrender.com",
+  "payTo": "2z8naD6nBRhyKWaXTvk1xS68EbjEUyhgFWbkDFbWWjCmUKQH2U"
+}

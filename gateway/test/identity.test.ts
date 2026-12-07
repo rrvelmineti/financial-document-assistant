@@ -1,11 +1,14 @@
 /** The proof module (identity.ts): bindings, statements, and every check verifyProof makes. */
 import { createHash } from "node:crypto";
+import { readFileSync } from "node:fs";
+import { resolve } from "node:path";
 import { describe, expect, it } from "vitest";
 import { getAccountAddress } from "@concordium/web-sdk";
 import {
   accountOfInitialCredential, adultDobUpper, buyerBinding, buyerChallenge, factsProved, identityStatements, parseFacts, sellerBinding,
   sellerChallenge, verifyProof,
 } from "../src/identity.js";
+import { LIVE_ORIGIN, LIVE_PAY_TO, realSellerProof, recordedVerifier } from "./fixtures/identity/real.js";
 import { ACCOUNT, buyerProof, CRED_ID, fakeVerifier, NETWORK, ORIGIN, OTHER_ACCOUNT, OTHER_CRED_ID, sellerProof, TODAY } from "./fixtures/identity/synthetic.js";
 
 const sha = (s: string) => createHash("sha256").update(s).digest("hex");
@@ -54,7 +57,8 @@ describe("statements", () => {
   });
 
   it("PROOF_FACTS parses, defaults and refuses unknown facts", () => {
-    expect(parseFacts(undefined)).toEqual(["adult", "id-document-valid"]);
+    expect(parseFacts(undefined)).toEqual(["adult"]);
+    expect(parseFacts("")).toEqual(["adult"]);
     expect(parseFacts(" adult ")).toEqual(["adult"]);
     expect(parseFacts("id-document-valid,adult")).toEqual(["adult", "id-document-valid"]);
     expect(() => parseFacts("adult,eu-residence")).toThrow(/PROOF_FACTS.*eu-residence/);
@@ -121,5 +125,48 @@ describe("verifyProof", () => {
       ...seller(), fetchImpl: fakeVerifier().fetchImpl, accountOfCred: async (id) => (id === OTHER_CRED_ID ? ACCOUNT : null),
     });
     expect(r.ok).toBe(true);
+  });
+});
+
+describe("the real seller proof (gateway/concordium-proof.json, made on /prove)", () => {
+  const live = (o: Partial<Parameters<typeof verifyProof>[1]> = {}) => ({
+    role: "seller" as const, network: NETWORK, origin: LIVE_ORIGIN, account: LIVE_PAY_TO, facts: ["adult"] as const, today: TODAY, ...o,
+  });
+
+  it("is the file the gateway serves, and passes every check against the recorded verifier answer", async () => {
+    const served = JSON.parse(readFileSync(resolve(import.meta.dirname, "../concordium-proof.json"), "utf8"));
+    expect(served).toEqual(realSellerProof());
+    const v = recordedVerifier();
+    const r = await verifyProof(realSellerProof(), { ...live(), fetchImpl: v.fetchImpl });
+    expect(r).toMatchObject({ ok: true, facts: ["adult"], issuer: 0, validTo: null, account: LIVE_PAY_TO });
+    expect(r.checks.map((c) => [c.name, c.ok])).toEqual([
+      ["proof file", true], ["one credential", true], ["network", true], ["bound to this use", true], ["identity provider", true],
+      ["facts", true], ["zero-knowledge proofs", true], ["account", true],
+    ]);
+    expect(v.calls).toHaveLength(1);
+  });
+
+  it("reveals nothing: one dob range statement, no revealed attributes", () => {
+    const [cred] = realSellerProof().presentation.verifiableCredential;
+    expect(cred.credentialSubject.statement).toEqual([{ attributeTag: "dob", lower: "18000101", type: "AttributeInRange", upper: "20081208" }]);
+  });
+
+  it("stays valid: once 18, always 18", async () => {
+    const r = await verifyProof(realSellerProof(), { ...live({ today: new Date("2031-06-01T00:00:00Z") }), fetchImpl: recordedVerifier().fetchImpl });
+    expect(r.ok).toBe(true);
+  });
+
+  it("is refused for another payTo, another origin, or when the ID-document fact is required", async () => {
+    for (const [o, reason] of [
+      [{ account: ACCOUNT }, /challenge is not sha256/],
+      [{ origin: "https://evil.example" }, /challenge is not sha256/],
+      [{ facts: ["adult", "id-document-valid"] as const }, /does not prove id-document-valid/],
+    ] as const) {
+      const v = recordedVerifier();
+      const r = await verifyProof(realSellerProof(), { ...live(o), fetchImpl: v.fetchImpl });
+      expect(r.ok).toBe(false);
+      expect(r.reason).toMatch(reason);
+      expect(v.calls).toHaveLength(0);
+    }
   });
 });
