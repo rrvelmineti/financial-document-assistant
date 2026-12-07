@@ -169,11 +169,15 @@ public `POST /ask` and the facilitator like any other buyer. It is capped at 20 
 
 **Check without running anything:** open the [dashboard](https://verifiedanswers-gateway.onrender.com/dashboard)
 and the [badge check](https://agent-registry-mcp.concordium.com/v1/check-badge/JyP9UrFVDuoLXrDcfXPYK?network=testnet),
-or replay the audit chain:
+or replay the audit chain and check its on-chain anchors:
 
 ```bash
 cd gateway && npm ci && GATEWAY_URL=https://verifiedanswers-gateway.onrender.com npm run audit:verify
+# behind an HTTPS-only proxy (gRPC :20000 blocked): add CCD_SUBMIT=wallet-proxy
 ```
+
+The anchors are listed in [docs/evidence/audit-anchors.json](docs/evidence/audit-anchors.json); the first one
+anchors record #45 ([transaction](https://ccdexplorer.io/testnet/transaction/042aa5721b81220af6fbe61471f2c69d18ad1e3f95e99e99e3f78703bf9244c6)).
 
 ## Honest limitations
 
@@ -188,8 +192,12 @@ cd gateway && npm ci && GATEWAY_URL=https://verifiedanswers-gateway.onrender.com
 - **"Never submitted" is the seller's promise.** Until a free answer's signed transfer expires (120 s by default),
   the gateway holds a signature it could still settle. The buyer can check afterwards that its nonce and balance
   did not change; the demo prints the balance after every question.
-- **The audit log is hash-chained, not yet anchored on chain.** The operator could rewrite the whole chain; anchoring
-  its head on chain is planned.
+- **The audit head is anchored at checkpoints, not continuously.** I anchor it by hand with `npm run audit:anchor`
+  (a Concordium RegisterData transaction) at checkpoints: before and after re-pinning the card, before recording and
+  after submission. Records up to the last anchor can't be rewritten unnoticed; newer ones rely on the hash chain
+  until the next anchor. The anchoring key is the seller key, which also controls agent 1843's registry entry, so
+  it stays on my machine and off the public gateway. Production uses a dedicated anchoring key or operator; the
+  gateway's hourly anchoring job is in the code but off.
 - **Audit records are private by default, with one gap.** The public sees only each record's sequence number, time,
   verdict, charge, transaction, record hash and previous hash. Questions and payer addresses are shown only for the
   demo buyer's records (public demo data), to the payer with its receipt token, and to the operator. The hashed

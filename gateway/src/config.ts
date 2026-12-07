@@ -56,6 +56,12 @@ export interface Config {
   trustedRegistry: Registry;
   /** DEMO_FAULT_INJECTION=1: buyers may ask for the labelled fault-injection demo. Off by default. */
   demoFaultInjection: boolean;
+  /**
+   * Periodic on-chain anchoring of the audit head (production only): null = off, the default. Today the owner
+   * anchors at checkpoints with `npm run audit:anchor`; see anchor.ts. Never the seller key: that key controls the
+   * registry entry and stays off this internet-facing server.
+   */
+  anchor: { intervalMinutes: number; address: string; privateKey: string } | null;
 }
 
 function required(env: NodeJS.ProcessEnv, name: string): string {
@@ -71,12 +77,28 @@ function positiveMs(env: NodeJS.ProcessEnv, name: string, fallback: number): num
   return Number(raw);
 }
 
+/** AUDIT_ANCHOR_INTERVAL_MINUTES unset or 0 = off. When on, a dedicated ANCHOR_ADDRESS + ANCHOR_PRIVATE_KEY is required. */
+function anchorConfig(env: NodeJS.ProcessEnv, sellerAddress: string): Config["anchor"] {
+  const raw = env.AUDIT_ANCHOR_INTERVAL_MINUTES?.trim() || "0";
+  if (!/^\d+$/.test(raw)) throw new Error("AUDIT_ANCHOR_INTERVAL_MINUTES must be a whole number of minutes (0 or unset = off).");
+  const intervalMinutes = Number(raw);
+  if (intervalMinutes === 0) return null;
+  const address = env.ANCHOR_ADDRESS?.trim() || "";
+  const privateKey = env.ANCHOR_PRIVATE_KEY?.trim() || "";
+  if (!address || !privateKey) throw new Error("AUDIT_ANCHOR_INTERVAL_MINUTES needs a dedicated anchoring account: set ANCHOR_ADDRESS and ANCHOR_PRIVATE_KEY.");
+  if (address === sellerAddress) {
+    throw new Error("ANCHOR_ADDRESS must not be the seller account: its key controls the agent's registry entry and stays off the gateway. Use a dedicated anchoring account.");
+  }
+  return { intervalMinutes, address, privateKey };
+}
+
 export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
   const price = env.PRICE_AMOUNT?.trim() || "50000"; // 0.05 CCD
   if (!/^[1-9]\d*$/.test(price)) throw new Error("PRICE_AMOUNT must be a positive integer in the asset's smallest unit.");
   const network = env.NETWORK?.trim() || CONCORDIUM_TESTNET_CAIP2;
   const trustedRegistry = parseRegistry(env.TRUSTED_REGISTRY?.trim() || DEFAULT_TRUSTED_REGISTRY);
   if (trustedRegistry.chain !== network) throw new Error(`TRUSTED_REGISTRY is on ${trustedRegistry.chain}, but NETWORK is ${network}.`);
+  const sellerAddress = required(env, "SELLER_ADDRESS");
   return {
     port: Number(env.PORT || 4021),
     publicUrl: (env.PUBLIC_URL?.trim() || `http://localhost:${env.PORT || 4021}`).replace(/\/$/, ""),
@@ -85,7 +107,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
     facilitatorUrl: required(env, "FACILITATOR_URL").replace(/\/$/, ""),
     facilitatorToken: env.FACILITATOR_TOKEN?.trim() || "",
     network,
-    sellerAddress: required(env, "SELLER_ADDRESS"),
+    sellerAddress,
     priceAmount: price,
     priceAsset: env.PRICE_ASSET?.trim() || "CCD",
     maxTimeoutSeconds: Number(env.MAX_TIMEOUT_SECONDS || 120),
@@ -100,5 +122,6 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
     adminToken: env.ADMIN_TOKEN?.trim() || "",
     trustedRegistry,
     demoFaultInjection: env.DEMO_FAULT_INJECTION?.trim() === "1",
+    anchor: anchorConfig(env, sellerAddress),
   };
 }

@@ -266,6 +266,30 @@ Records written before private audit (v1) hashed the full record. The demo buyer
 other v1 record shows only its hashes and public fields, and the public check can confirm only its link to the
 previous record.
 
+### Anchor the head on chain
+
+The hash chain alone does not stop the operator rewriting every record together with the head. Anchoring publishes
+the head in a Concordium RegisterData transaction (one CBOR text string:
+`{"app":"verifiedanswers-audit","gateway":…,"head":…,"seq":…,"v":1}`), so a later rewrite of anything up to that
+record shows. The owner anchors at checkpoints, from their own machine:
+
+```bash
+cd gateway && GATEWAY_URL=https://<gateway> SELLER_ADDRESS=<seller> SELLER_PRIVATE_KEY=<seller key> \
+  CCD_SUBMIT=wallet-proxy npm run audit:anchor -- "after re-pin"
+```
+
+It replays the chain first and refuses a broken one, skips a head that is already anchored (`FORCE=1` anchors
+again), reads the transaction back from chain, and appends the anchor to `docs/evidence/audit-anchors.json`:
+commit that file. Each anchor costs one RegisterData fee. `npm run audit:verify` then checks every listed anchor
+(`AUDIT_SKIP_ANCHORS=1` skips that offline).
+
+Checkpoints: after any re-pin of the Agent Card, before recording the demo video, and after submission.
+
+The seller key also controls agent 1843's registry entry, so it is **not** set on the gateway. The gateway has a
+periodic anchoring job for production, off by default; it starts only with `AUDIT_ANCHOR_INTERVAL_MINUTES` > 0 and
+a dedicated `ANCHOR_ADDRESS` + `ANCHOR_PRIVATE_KEY`, and it refuses to start if `ANCHOR_ADDRESS` is the seller
+account. The same two variables, when set, make `npm run audit:anchor` sign with that account instead.
+
 ## Switching plans
 
 The three web services run on **Free** while we build. Move them to **Starter** for the recording and the judging, so nothing sleeps while someone is watching, then back to **Free** when judging ends. The database stays on its paid plan until you delete it after judging. Changing the plan keeps each service's URL, so the agent card, its pinned hash and the badge are unaffected.

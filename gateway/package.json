@@ -17,7 +17,8 @@
     "make-card": "tsx scripts/make-card.ts",
     "pin": "tsx scripts/pin.ts",
     "check-badge": "tsx scripts/check.ts",
-    "audit:verify": "tsx scripts/verify-audit.ts"
+    "audit:verify": "tsx scripts/verify-audit.ts",
+    "audit:anchor": "tsx scripts/anchor-audit.ts"
   },
   "dependencies": {
     "@concordium/web-sdk": "^12.1.0",

@@ -107,7 +107,9 @@ with the evidence from the pilot.
 ## 11. What is still missing
 
 - Mainnet registration and a stablecoin price above the settlement fee.
-- On-chain anchoring of the audit chain head.
+- Continuous anchoring of the audit chain head. Today the head is anchored at checkpoints by the owner
+  (`npm run audit:anchor`, seller key on the owner's machine). Production needs a dedicated anchoring key or
+  operator, so the gateway's anchoring job (`AUDIT_ANCHOR_INTERVAL_MINUTES`, off) can run without the seller key.
 - Customer document upload through the paid route, and isolation between customers.
 - Answers that need a calculation. The verifier withholds any figure that is not on the page.
 - Monitoring, alerting and a service level for buyers.

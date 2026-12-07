@@ -80,7 +80,8 @@ Our difference:
 - every answer is checked against its source before it is sold;
 - there is no charge when the check fails;
 - the seller is a Concordium-verified agent (registry entry, pinned card, badge);
-- every answer has a hash-chained audit record (on-chain anchoring of its head is planned).
+- every answer has a hash-chained audit record, and the chain head is anchored on Concordium at checkpoints
+  (`npm run audit:anchor`, checked by `npm run audit:verify`).
 
 ## Concordium integration
 
@@ -106,7 +107,7 @@ Article 12 requires automatic logging for high-risk AI systems. This system is p
 | (d) Natural persons involved in verification | The paying account (`payment.payer`), which is identity-backed; human reviews stay in the engine's review queue (`/api/review-queue`) |
 | Traceability | Model, `verifier_version`, engine release (git commit), engine `question_id`, verdict, billing decision and reason, settlement status and transaction hash |
 
-These fields are in each record's private part. The public part commits to it, so the chain can be verified by anyone, and the full record is shown to the payer, the operator, or anyone for the demo buyer's records. Integrity comes from the append-only table and the hash chain. The operator controls both, so it could still rewrite the whole chain and its head; anchoring the head on chain (planned, see [path to production](PATH-TO-PRODUCTION.md)) is what will let others detect that. For retention of at least 6 months (Art. 19), see the go-live plan.
+These fields are in each record's private part. The public part commits to it, so the chain can be verified by anyone, and the full record is shown to the payer, the operator, or anyone for the demo buyer's records. Integrity comes from the append-only table and the hash chain. The operator controls both, so on its own the chain could still be rewritten together with its head. The head is therefore anchored on chain in a Concordium RegisterData transaction ([list of anchors](evidence/audit-anchors.json)); `npm run audit:verify` reads each anchor back from chain and fails if the record it names no longer hashes to the anchored head. Anchors are made at checkpoints by the owner, signing with the seller key on their own machine (that key also controls the registry entry, so it is not put on the public gateway); production uses a dedicated anchoring key or operator, with the gateway's periodic anchoring job, which is in the code but off. Records after the newest anchor are covered by the hash chain only until the next one. For retention of at least 6 months (Art. 19), see the go-live plan.
 
 ## Evidence
 

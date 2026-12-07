@@ -8,32 +8,27 @@
  * commitment too. Optional, never printed:
  *   ADMIN_TOKEN                   the operator's token: opens and checks every record
  *   AUDIT_ID + AUDIT_RECEIPT      a payer's own record and the receipt_token from its paid response
+ *
+ * On-chain anchors: every anchor listed for this gateway in docs/evidence/audit-anchors.json (made with
+ * `npm run audit:anchor`) is read back from chain and must hold the record_hash the gateway serves today at that
+ * seq, so a rewrite of anything up to an anchored record is caught. AUDIT_SKIP_ANCHORS=1 skips this (offline);
+ * CCD_SUBMIT=wallet-proxy reads over HTTPS where gRPC :20000 is blocked.
  */
-import { type ChainRow, verifyChain } from "../src/audit.js";
-
-type View = ChainRow & { id: string; visibility: string; public?: { settlement_status: string; transaction: string | null } };
+import { checkAnchor, chainOptionsFromEnv, explorerTx, readAnchor } from "../src/anchor.js";
+import { verifyChain } from "../src/audit.js";
+import { fetchChain, gatewayBase, getJson as get, readAnchors, type View } from "./audit-lib.js";
+import { CAIP2 } from "./lib.js";
 
 /** From the public fields, or from a full v1 record (also what a gateway from before private audit serves). */
 const settlementOf = (r: View) => r.public?.settlement_status ?? (r.record_json ? JSON.parse(r.record_json).payment?.settlement_status : null);
 
-const base = (process.env.GATEWAY_URL || process.env.PUBLIC_URL || "http://localhost:4021").replace(/\/$/, "");
+const base = gatewayBase();
 const adminToken = process.env.ADMIN_TOKEN?.trim();
 const headers: Record<string, string> = adminToken ? { authorization: `Bearer ${adminToken}` } : {};
 
-async function getJson<T>(url: string, extra: Record<string, string> = {}): Promise<T> {
-  const r = await fetch(url, { headers: { ...headers, ...extra } });
-  if (!r.ok) throw new Error(`GET ${url}: HTTP ${r.status}`);
-  return (await r.json()) as T;
-}
+const getJson = <T>(url: string, extra: Record<string, string> = {}) => get<T>(url, { ...headers, ...extra });
 
-const rows: View[] = [];
-for (let after = 0; ; ) {
-  const page = await getJson<View[]>(`${base}/audit?after=${after}&limit=500`);
-  if (!page.length) break;
-  rows.push(...page);
-  after = page.at(-1)!.seq;
-}
-const head = await getJson<{ record_hash: string | null }>(`${base}/audit/head`);
+const { rows, head } = await fetchChain(base, headers);
 const check = verifyChain(rows);
 const tip = rows.at(-1)?.record_hash ?? null;
 const as = adminToken ? "as the operator" : "publicly";
@@ -65,4 +60,19 @@ if (ownId && receipt) {
       `${ownOk ? "hash, commitment and place in the chain verified" : "VERIFICATION FAILED"}`,
   );
 }
-if (!check.ok || tip !== head.record_hash || !ownOk || chargedFault) process.exit(1);
+let anchorsOk = true;
+const anchors = readAnchors().filter((a) => a.gateway === base);
+if (process.env.AUDIT_SKIP_ANCHORS === "1") console.log(`on-chain anchors: skipped (${anchors.length} listed)`);
+else if (!anchors.length) console.log("on-chain anchors: none listed for this gateway");
+else {
+  const chain = chainOptionsFromEnv(CAIP2);
+  const hashAt = (seq: number) => rows[seq - 1]?.seq === seq ? rows[seq - 1].record_hash : rows.find((r) => r.seq === seq)?.record_hash;
+  for (const a of anchors) {
+    const result = checkAnchor(a, await readAnchor(a.tx, chain), hashAt);
+    anchorsOk &&= result.ok;
+    console.log(`anchor #${a.seq} (${a.anchored_at.slice(0, 10)}${a.note ? `, ${a.note}` : ""}): ${result.ok ? "matches the chain" : `FAILED: ${result.problem}`}  ${explorerTx(CAIP2, a.tx)}`);
+  }
+  const newest = anchors.at(-1)!;
+  console.log(`on-chain anchors: ${anchors.length} checked, ${anchorsOk ? "all match" : "MISMATCH"}; records after #${newest.seq} are covered by the hash chain only until the next anchor`);
+}
+if (!check.ok || tip !== head.record_hash || !ownOk || chargedFault || !anchorsOk) process.exit(1);

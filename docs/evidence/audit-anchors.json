@@ -1,0 +1,11 @@
+[
+  {
+    "gateway": "https://verifiedanswers-gateway.onrender.com",
+    "seq": 45,
+    "head": "e5e4ce2ee65b66421bb2216403aafb7e4573d9e86d3d6e65d939d58f0391182f",
+    "tx": "042aa5721b81220af6fbe61471f2c69d18ad1e3f95e99e99e3f78703bf9244c6",
+    "sender": "2z8naD6nBRhyKWaXTvk1xS68EbjEUyhgFWbkDFbWWjCmUKQH2U",
+    "anchored_at": "2026-12-07T15:29:47.179Z",
+    "note": "first checkpoint (before tonight's re-pin)"
+  }
+]
