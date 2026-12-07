@@ -7,5 +7,14 @@
     "sender": "2z8naD6nBRhyKWaXTvk1xS68EbjEUyhgFWbkDFbWWjCmUKQH2U",
     "anchored_at": "2026-12-07T15:29:47.179Z",
     "note": "first checkpoint (before tonight's re-pin)"
+  },
+  {
+    "gateway": "https://verifiedanswers-gateway.onrender.com",
+    "seq": 66,
+    "head": "beeeafce2d8a98159ec175508a7d5cb29c2e95d853e41ad0273cf03c6194f3d8",
+    "tx": "6f37b6df33a151f15905f4caba7d53664737b5d20293b3d78e5e946d07dd0c28",
+    "sender": "2z8naD6nBRhyKWaXTvk1xS68EbjEUyhgFWbkDFbWWjCmUKQH2U",
+    "anchored_at": "2026-12-07T18:32:14.957Z",
+    "note": "after re-pin (card verifier quote-and-figure/3)"
   }
 ]
