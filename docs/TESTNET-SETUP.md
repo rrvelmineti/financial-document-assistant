@@ -413,6 +413,18 @@ periodic anchoring job for production, off by default; it starts only with `AUDI
 a dedicated `ANCHOR_ADDRESS` + `ANCHOR_PRIVATE_KEY`, and it refuses to start if `ANCHOR_ADDRESS` is the seller
 account. The same two variables, when set, make `npm run audit:anchor` sign with that account instead.
 
+## Price in a stablecoin (PLT)
+
+The demo prices in CCD. To price in a Concordium protocol-level token such as EURR or USDR (6 decimals), the demo
+buyer needs a balance of that token on testnet. Fees stay sponsored in CCD by the facilitator.
+1. Facilitator (Render): `MAX_AMOUNTS=EURR=200000` (the largest payment it sponsors, 0.2 EURR). CCD keeps its cap.
+2. Gateway (Render): `PRICE_ASSET=EURR`, `PRICE_AMOUNT=50000` (0.05 EURR). Redeploy, then `npm run make-card` and
+   `npm run pin`, because the card states the price.
+3. Buyer (your shell): `PRICE_ASSET=EURR MAX_PRICE=100000 npm run demo`. With `CCD_SUBMIT=wallet-proxy` the payment
+   works (token decimals come from the buyer's table), but the token balance is shown as `?`: use gRPC to see it.
+4. `/try`: set `PRICE_ASSET` and `MAX_PRICE` on the gateway too (they are passed to the demo buyer). The gateway's
+   low-balance pause (`TRY_MIN_BALANCE_CCD`) still reads CCD.
+
 ## Switching plans
 
 The three web services run on **Free** while we build. Move them to **Starter** for the recording and the judging, so nothing sleeps while someone is watching, then back to **Free** when judging ends. The database stays on its paid plan until you delete it after judging. Changing the plan keeps each service's URL, so the agent card, its pinned hash and the badge are unaffected.

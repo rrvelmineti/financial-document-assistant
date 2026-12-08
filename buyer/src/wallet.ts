@@ -10,7 +10,8 @@
  * Signing stays local, and the buyer submits nothing either way: the seller's facilitator does.
  */
 import { readFileSync } from "node:fs";
-import { AccountAddress, type AccountSigner, buildAccountSigner, buildBasicAccountSigner, parseWallet, SequenceNumber } from "@concordium/web-sdk";
+import { AccountAddress, type AccountSigner, buildAccountSigner, buildBasicAccountSigner, parseWallet, SequenceNumber, TokenId } from "@concordium/web-sdk";
+import { decimalsOf, formatAmount } from "./asset.js";
 import { ConcordiumGRPCNodeClient, credentials } from "@concordium/web-sdk/nodejs";
 import { getConcordiumGrpcUrl, parseGrpcUrl } from "@x402/concordium";
 
@@ -42,8 +43,25 @@ function grpcClient(network: string): ConcordiumGRPCNodeClient {
   return new ConcordiumGRPCNodeClient(host, port, credentials.createSsl(), { timeout: 20_000 });
 }
 
-/** Reads an account's balance in microCCD (last finalized block), or null if the chain cannot be reached. */
-export function balanceReader(network: string): (address: string) => Promise<bigint | null> {
+/**
+ * Reads an account's balance in the asset's smallest unit (microCCD for CCD), at the last finalized block, or null
+ * if the chain cannot be reached. A PLT balance comes from the account's token list over gRPC; the wallet-proxy
+ * path reads CCD only and returns null for a PLT.
+ */
+export function balanceReader(network: string, asset = "CCD"): (address: string) => Promise<bigint | null> {
+  if (asset !== "CCD") {
+    if (viaWalletProxy()) return async () => null;
+    const client = grpcClient(network);
+    return async (address) => {
+      try {
+        const info = await client.getAccountInfo(AccountAddress.fromBase58(address));
+        const token = (info.accountTokens ?? []).find((t) => t.id.value.toUpperCase() === asset.toUpperCase());
+        return token ? BigInt(token.state.balance.value) : 0n;
+      } catch {
+        return null;
+      }
+    };
+  }
   if (viaWalletProxy()) {
     return async (address) => {
       try {
@@ -68,7 +86,7 @@ export function balanceReader(network: string): (address: string) => Promise<big
 /**
  * Make an @x402/concordium ExactConcordiumScheme fetch the sender's nonce from the wallet-proxy instead
  * of gRPC. The scheme builds and signs the payment exactly as before; only the nonce lookup moves.
- * CCD payments only: PLT payments also read token decimals over gRPC.
+ * A PLT payment also needs the token's decimals: they come from the buyer's own table (asset.ts), never the seller.
  */
 export function nonceViaWalletProxy<T extends object>(scheme: T): T {
   if (typeof (scheme as { createGrpcClient?: unknown }).createGrpcClient !== "function") {
@@ -79,8 +97,11 @@ export function nonceViaWalletProxy<T extends object>(scheme: T): T {
       const { nonce } = await walletProxy<{ nonce: number }>(`/v0/accNonce/${AccountAddress.toBase58(address)}`);
       return { nonce: SequenceNumber.create(nonce) };
     },
-    async getTokenInfo(): Promise<never> {
-      throw new Error("PLT payments read token decimals over gRPC; CCD_SUBMIT=wallet-proxy supports CCD payments only");
+    async getTokenInfo(tokenId: unknown) {
+      const id = String(typeof tokenId === "object" && tokenId !== null ? (tokenId as TokenId.Type).value : tokenId);
+      const decimals = decimalsOf(id);
+      if (decimals === null) throw new Error(`Unknown token ${id}: set PLT_DECIMALS (CCD_SUBMIT=wallet-proxy reads no token info from chain)`);
+      return { state: { decimals } };
     },
   };
   Object.defineProperty(scheme, "createGrpcClient", { value: () => client });
@@ -88,3 +109,6 @@ export function nonceViaWalletProxy<T extends object>(scheme: T): T {
 }
 
 export const ccd = (micro: bigint | null) => (micro === null ? "?" : `${(Number(micro) / 1e6).toFixed(6)} CCD`);
+
+/** A balance in any asset, for display ("?" when unknown). */
+export const amountOf = (units: bigint | null, asset: string) => (units === null ? "?" : formatAmount(units, asset));

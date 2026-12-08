@@ -13,6 +13,7 @@
  * This route has its own x402 resource server. The HTTP server's onBeforeSettle hook skips settlement unless a
  * response header says the answer is billable; MCP has no response headers, so sharing it would never charge.
  */
+import { formatAmount } from "./dashboard.js";
 import { randomUUID } from "node:crypto";
 import { Router, type Request, type Response } from "express";
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
@@ -169,7 +170,7 @@ export function mcpRouter({ config, facilitator, audit, engineFetch, gate }: Mcp
       {
         instructions:
           "Call ask_verified with a question about the FDIC, SEC or US Government FY2025 financial reports. " +
-          "It costs 0.05 CCD over x402 on Concordium, charged only for verified answers.",
+          `It costs ${formatAmount(config.priceAmount, config.priceAsset)} over x402 on Concordium, charged only for verified answers.`,
       },
     );
     server.registerTool(

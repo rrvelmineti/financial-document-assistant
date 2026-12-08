@@ -86,13 +86,16 @@ export interface DashboardData {
 export const esc = (value: unknown) =>
   String(value ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]!);
 
-/** "50000" microCCD -> "0.05 CCD"; other assets as given. */
+/** Assets shown in whole units: CCD and the Concordium stablecoins (PLTs) we may price in, all with 6 decimals. */
+const SIX_DECIMALS = new Set(["CCD", "EURR", "USDR"]);
+
+/** "50000" CCD -> "0.05 CCD", "50000" EURR -> "0.05 EURR"; other assets as given. */
 export function formatAmount(amount: string, asset: string): string {
-  if (asset !== "CCD" || !/^\d+$/.test(amount)) return `${amount} ${asset}`;
+  if (!SIX_DECIMALS.has(asset.toUpperCase()) || !/^\d+$/.test(amount)) return `${amount} ${asset}`;
   const padded = amount.padStart(7, "0");
   const whole = padded.slice(0, -6).replace(/^0+(?=\d)/, "");
   const frac = padded.slice(-6).replace(/0+$/, "");
-  return `${whole}${frac ? `.${frac}` : ""} CCD`;
+  return `${whole}${frac ? `.${frac}` : ""} ${asset}`;
 }
 
 /** 2026-12-06T22:03:58.721Z -> 2026-12-06 22:03:58 UTC */

@@ -50,7 +50,7 @@ export interface TryConfig {
 
 const PASS_THROUGH = [
   "ENGINE_URL", "FACILITATOR_URL", "WARMUP_SECONDS", "CONCORDIUM_MCP_URL", "CONCORDIUM_MCP_NETWORK", "MAX_PRICE_MICROCCD", "NODE_EXTRA_CA_CERTS",
-  "PROOF_FACTS", "SANCTIONED_COUNTRIES", "CONCORDIUM_VERIFIER_URL", "BUYER_PROOF_FILE",
+  "PROOF_FACTS", "SANCTIONED_COUNTRIES", "PRICE_ASSET", "MAX_PRICE", "PLT_DECIMALS", "CONCORDIUM_VERIFIER_URL", "BUYER_PROOF_FILE",
 ];
 
 export function loadTryConfig(env: NodeJS.ProcessEnv = process.env): TryConfig {
@@ -550,7 +550,8 @@ export const TRY_JS = `"use strict";
     (Array.isArray(parts) ? parts : [parts]).forEach(function (p) { li.appendChild(typeof p === "string" ? document.createTextNode(p) : p); });
     steps.appendChild(li); li.scrollIntoView({ block: "nearest" });
   }
-  function ccd(micro) { if (micro == null) return "?"; var s = String(micro).padStart(7, "0"); var w = s.slice(0, -6), f = s.slice(-6).replace(/0+$/, ""); return w + (f ? "." + f : "") + " CCD"; }
+  var asset = "CCD"; // the demo buyer's asset, from its balance event (CCD, or a 6-decimal stablecoin)
+  function ccd(micro, a) { if (micro == null) return "?"; var s = String(micro).padStart(7, "0"); var w = s.slice(0, -6), f = s.slice(-6).replace(/0+$/, ""); return w + (f ? "." + f : "") + " " + (a || asset); }
   function short(h) { return h ? String(h).slice(0, 16) + "\\u2026" : "-"; }
   function plural(n, w) { return n + " " + w + (n === 1 ? "" : "s"); }
   function busy(on) { controls.forEach(function (c) { c.disabled = on; }); }
@@ -583,10 +584,10 @@ export const TRY_JS = `"use strict";
         add("ok", [zk ? zk.detail : "Checked by Concordium's testnet verifier", "; credential belongs to payTo ", el("span", "mono", e.payTo)]);
         return;
       }
-      case "balance": return add("info", "Demo buyer balance: " + ccd(e.microccd));
+      case "balance": if (e.asset) asset = e.asset; return add("info", "Demo buyer balance: " + ccd(e.microccd));
       case "question": return add("info", ["POST ", el("span", "mono", endpoint), " from the Agent Card, without payment first\\u2026"]);
       case "offer": return add("ok", ["HTTP 402 Payment Required from ", el("span", "mono", e.endpoint), ": " + e.price + " to ", el("span", "mono", e.payTo)]);
-      case "vetted": return add("ok", ["payTo = on-chain agentWallet ", el("span", "mono", e.agentWallet), "; within budget, testnet, CCD"]);
+      case "vetted": return add("ok", ["payTo = on-chain agentWallet ", el("span", "mono", e.agentWallet), "; within budget, testnet, " + (e.asset || "CCD")]);
       case "buyer_proof":
         if (!e.attached) return add("bad", "The seller requires a buyer identity proof (" + (e.facts || []).join(", ") + "), and the demo buyer has none: " + e.reason);
         return add("ok", ["The seller requires a buyer identity proof (" + (e.facts || []).join(", ") + "): the demo buyer attaches its zero-knowledge proof, bound to ", el("span", "mono", e.account), "; nothing revealed"]);
@@ -606,7 +607,7 @@ export const TRY_JS = `"use strict";
     if (v) add(v.citations_verified === v.citations_checked && v.figures_verified === v.figures_checked && v.citations_checked > 0 ? "ok" : "bad",
       "Verifier " + (v.verifier_version || "") + ": " + v.citations_verified + " of " + plural(v.citations_checked, "citation") + " and " + v.figures_verified + " of " + plural(v.figures_checked, "figure") + " checked against the source");
     else add("info", "Verifier: nothing to check (" + e.status + ")");
-    if (e.transaction) add("ok", ["Charged " + ccd(e.charge && e.charge.amount) + ": ", link(e.explorerUrl, "settlement on CCDExplorer"), " ", el("span", "mono", short(e.transaction))]);
+    if (e.transaction) add("ok", ["Charged " + ccd(e.charge && e.charge.amount, e.charge && e.charge.asset) + ": ", link(e.explorerUrl, "settlement on CCDExplorer"), " ", el("span", "mono", short(e.transaction))]);
     else add("ok", "Free: " + (e.status === "unverified" ? "answer withheld, " : e.status === "not_found" ? "not in the documents, " : "") + "the signed transfer was never submitted");
     if (e.balanceBefore != null && e.balanceAfter != null) add("info", "Buyer balance " + ccd(e.balanceBefore) + " \\u2192 " + ccd(e.balanceAfter) + (e.transaction && e.balanceBefore === e.balanceAfter ? " (the finalized balance can lag the settlement by a few seconds)" : ""));
 

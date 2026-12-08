@@ -12,6 +12,7 @@
  * A refusal aborts payment creation inside the x402 client, so no transaction is signed and nothing can be
  * submitted: the buyer's balance cannot change.
  */
+import { formatAmount } from "./asset.js";
 import type { AccountSigner } from "@concordium/web-sdk";
 import { AccountAddress } from "@concordium/web-sdk";
 import { ExactConcordiumScheme } from "@x402/concordium/exact/client";
@@ -42,15 +43,11 @@ export interface Offer {
 }
 
 /**
- * An offer's price for display: a CCD amount in microCCD shows as CCD ("50000" → "0.05 CCD").
- * Display only; the offer itself, and what is signed, keep the microCCD amount.
+ * An offer's price for display ("50000" CCD → "0.05 CCD", "50000" EURR → "0.05 EURR"), with decimals from the
+ * buyer's own table (asset.ts). Display only; the offer itself, and what is signed, keep the smallest-unit amount.
  */
 export function offerPrice(offer: Pick<Offer, "amount" | "asset">): string {
-  if (offer.asset !== "CCD" || !/^\d+$/.test(offer.amount)) return `${offer.amount} ${offer.asset}`;
-  const micro = BigInt(offer.amount);
-  const whole = micro / 1_000_000n;
-  const fraction = (micro % 1_000_000n).toString().padStart(6, "0").replace(/0+$/, "");
-  return `${whole}${fraction ? `.${fraction}` : ""} CCD`;
+  return formatAmount(offer.amount, offer.asset);
 }
 
 /** Why an offer breaks the buyer's rules, or null when it is acceptable. */

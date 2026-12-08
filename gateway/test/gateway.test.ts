@@ -315,11 +315,13 @@ describe("dashboard", () => {
 });
 
 describe("dashboard parts", () => {
-  it("formats microCCD as CCD", () => {
+  it("formats microCCD as CCD, and the 6-decimal stablecoins the same way", () => {
     expect(formatAmount("50000", "CCD")).toBe("0.05 CCD");
     expect(formatAmount("1000000", "CCD")).toBe("1 CCD");
     expect(formatAmount("1234567", "CCD")).toBe("1.234567 CCD");
-    expect(formatAmount("7", "EURR")).toBe("7 EURR");
+    expect(formatAmount("50000", "EURR")).toBe("0.05 EURR");
+    expect(formatAmount("7", "USDR")).toBe("0.000007 USDR");
+    expect(formatAmount("7", "XYZ")).toBe("7 XYZ");
   });
 
   it("reports an invalid badge with its issues, and an unreachable check as unavailable", async () => {

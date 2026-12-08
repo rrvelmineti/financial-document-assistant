@@ -27,6 +27,19 @@ export interface Policy {
   maxAmount: Record<string, bigint>;
 }
 
+/** "CCD=1000000, EURR=200000" -> caps per asset. CCD always has one (MAX_AMOUNT_MICROCCD, default 1 CCD). */
+export function parseMaxAmounts(raw: string | undefined, microCcd: string | undefined): Record<string, bigint> {
+  const ccd = microCcd?.trim() || "1000000";
+  if (!/^\d+$/.test(ccd)) throw new Error("MAX_AMOUNT_MICROCCD must be a whole number of microCCD.");
+  const caps: Record<string, bigint> = { CCD: BigInt(ccd) };
+  for (const part of (raw ?? "").split(",").map((p) => p.trim()).filter(Boolean)) {
+    const m = /^([A-Za-z0-9.%-]{1,128})=(\d+)$/.exec(part);
+    if (!m || BigInt(m[2]) <= 0n) throw new Error(`MAX_AMOUNTS: "${part}" is not ASSET=<positive smallest-unit amount>.`);
+    caps[m[1]] = BigInt(m[2]);
+  }
+  return caps;
+}
+
 export function policyViolation(policy: Policy, payload: PaymentPayload, req: PaymentRequirements): string | null {
   if (req.scheme !== "exact") return "policy_unsupported_scheme";
   if (req.network !== policy.network) return "policy_wrong_network";

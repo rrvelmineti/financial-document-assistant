@@ -2,7 +2,7 @@ import type { AddressInfo } from "node:net";
 import type { Server } from "node:http";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import type { PaymentPayload, PaymentRequirements } from "@x402/core/types";
-import { createFacilitatorApp, type Facilitator, type Policy } from "../src/app.js";
+import { createFacilitatorApp, type Facilitator, parseMaxAmounts, type Policy } from "../src/app.js";
 
 const NETWORK = "ccd:4221332d34e1694168c2a0c0b3fd0f27";
 const SELLER = "3whdieGHx43KKRwQYbC5pAUdmWZ61B7yreNRU9i36MtdCvajR8";
@@ -73,5 +73,15 @@ describe("startup", () => {
     expect(() => createFacilitatorApp({ facilitator, policy })).toThrow(/FACILITATOR_TOKEN must be set/);
     expect(() => createFacilitatorApp({ facilitator, policy, token: "" })).toThrow(/FACILITATOR_TOKEN must be set/);
     expect(() => createFacilitatorApp({ facilitator, policy, allowOpen: true })).not.toThrow();
+  });
+});
+
+describe("caps per asset (MAX_AMOUNTS)", () => {
+  it("always caps CCD, adds a PLT only when listed, and rejects malformed entries", () => {
+    expect(parseMaxAmounts(undefined, undefined)).toEqual({ CCD: 1000000n });
+    expect(parseMaxAmounts("EURR=200000, USDR=300000", "500000")).toEqual({ CCD: 500000n, EURR: 200000n, USDR: 300000n });
+    expect(parseMaxAmounts("CCD=2000000", undefined)).toEqual({ CCD: 2000000n });
+    expect(() => parseMaxAmounts("EURR", undefined)).toThrow(/MAX_AMOUNTS/);
+    expect(() => parseMaxAmounts("EURR=0", undefined)).toThrow(/MAX_AMOUNTS/);
   });
 });

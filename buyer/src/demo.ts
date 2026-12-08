@@ -17,11 +17,12 @@
  *   npm run ask -- "your question"       one question
  *
  * Env: BUYER_ADDRESS + BUYER_PRIVATE_KEY (or BUYER_WALLET_FILE); optional AGENT_TOKEN_ADDRESS
- * (else the registry is searched for AGENT_QUERY, default "verifiedanswers"); MAX_PRICE_MICROCCD;
+ * (else the registry is searched for AGENT_QUERY, default "verifiedanswers"); PRICE_ASSET, MAX_PRICE (MAX_PRICE_MICROCCD);
  * TRUSTED_REGISTRY (CIS-8004 contract as <chain>:<index>.<subindex>, default testnet <12802,0>);
  * ENGINE_URL / FACILITATOR_URL (else derived from the gateway's host name); WARMUP_SECONDS (default 90, 0 = off);
  * CCD_SUBMIT=wallet-proxy to read the nonce and balances over HTTPS instead of gRPC on port 20000.
  */
+import { budget } from "./asset.js";
 import { decodePaymentResponseHeader } from "@x402/fetch";
 import { buyerProofDeclared } from "./buyer-proof.js";
 import { fetchOwnRecord } from "./audit.js";
@@ -33,7 +34,7 @@ import { askOne, checkSellerIdentity, discover, type Emit, makeWaker, payEvents,
 import { DEMO_QUESTIONS } from "./questions.js";
 import { assertRegistryOn, findSellerByEndpoint, type RegisteredSeller, TESTNET_CAIP2 } from "./registry.js";
 import { sellerProofChecker, sellerProofUrl } from "./seller-identity.js";
-import { balanceReader, buyerAccount, ccd } from "./wallet.js";
+import { balanceReader, buyerAccount, amountOf } from "./wallet.js";
 import { warmupTimeoutMs } from "./warmup.js";
 
 const bold = (s: string) => `\x1b[1m${s}\x1b[0m`;
@@ -43,7 +44,7 @@ const dim = (s: string) => `\x1b[2m${s}\x1b[0m`;
 const step = (n: number, s: string) => console.log(`\n${bold(`${n}. ${s}`)}`);
 
 const network = process.env.NETWORK || TESTNET_CAIP2;
-const maxAmount = BigInt(process.env.MAX_PRICE_MICROCCD || "100000"); // 0.1 CCD budget per answer
+const { asset: priceAsset, maxAmount } = budget(); // PRICE_ASSET (default CCD), MAX_PRICE in its smallest units
 const { negative, negativeOnly, fault, ask } = parseDemoArgs(process.argv.slice(2), process.env);
 /** The impostor's account in the negative test. Never paid: the buyer refuses before signing. */
 const IMPOSTOR = process.env.IMPOSTOR_ADDRESS || "4nkWEqH5534jL4LkSQAuL6zZdZugaU171DXqVvWB7uHbecuYS6";
@@ -98,7 +99,7 @@ const narrate: Emit = (e) => {
       if (e.transaction) console.log(`   settlement: ${e.explorerUrl ?? e.transaction}`);
       else console.log(dim("   settlement: none — our signed transaction was never submitted"));
       const [before, after] = [micro(e.balanceBefore), micro(e.balanceAfter)];
-      if (before !== null && after !== null) console.log(`   balance: ${ccd(before)} → ${ccd(after)} (${after === before ? "unchanged" : `-${ccd(before - after)}`})`);
+      if (before !== null && after !== null) console.log(`   balance: ${amountOf(before, priceAsset)} → ${amountOf(after, priceAsset)} (${after === before ? "unchanged" : `-${amountOf(before - after, priceAsset)}`})`);
       return;
     }
     case "audit": {
@@ -118,8 +119,8 @@ const wake = makeWaker(warmupMs, narrate);
 async function main() {
   assertRegistryOn(network);
   const account = buyerAccount();
-  const balance = balanceReader(network);
-  const limits: Limits = { network, asset: "CCD", maxAmount };
+  const balance = balanceReader(network, priceAsset);
+  const limits: Limits = { network, asset: priceAsset, maxAmount };
 
   if (negativeOnly) {
     const { given, candidates } = await discover(process.env, narrate);
@@ -167,7 +168,7 @@ async function main() {
 
   step(5, `Ask, paying only for verified answers (buyer ${account.address})`);
   const start = await balance(account.address);
-  console.log(`   balance: ${ccd(start)}`);
+  console.log(`   balance: ${amountOf(start, priceAsset)}`);
 
   let paid = 0n;
   for (const question of questions) {
@@ -176,7 +177,7 @@ async function main() {
 
   step(6, "Summary");
   const end = await balance(account.address);
-  console.log(`   asked ${questions.length}, paid for verified answers: ${ccd(paid)}; balance ${ccd(start)} → ${ccd(end)}`);
+  console.log(`   asked ${questions.length}, paid for verified answers: ${amountOf(paid, priceAsset)}; balance ${amountOf(start, priceAsset)} → ${amountOf(end, priceAsset)}`);
   console.log(dim("   Fees were sponsored by the seller's facilitator: the buyer spends only the price of verified answers."));
 
   let next = 7;
@@ -205,7 +206,7 @@ async function faultDemo(account: ReturnType<typeof buyerAccount>, balance: Retu
   if (f) console.log(`   altered figure: ${f.applied ? `${bold(String(f.original))} → ${bold(String(f.injected))}` : dim(`none (${f.reason ?? "not applied"})`)}`);
   console.log(`   ${bold("A:")} ${body.status === "unverified" ? "(withheld)" : body.answer ?? "(none)"} ${dim(body.reason ?? "")}`);
   console.log(`   verdict: ${body.status}; ${body.billable ? red("CHARGED") : green("FREE")} ${dim(body.billing_reason ?? "")}`);
-  if (before !== null && after !== null) console.log(`   balance: ${ccd(before)} → ${ccd(after)} (${after === before ? "unchanged" : `-${ccd(before - after)}`})`);
+  if (before !== null && after !== null) console.log(`   balance: ${amountOf(before, priceAsset)} → ${amountOf(after, priceAsset)} (${after === before ? "unchanged" : `-${amountOf(before - after, priceAsset)}`})`);
 
   let auditFlag: boolean | null = null;
   if (body.audit_url) {
@@ -247,7 +248,7 @@ async function negativeTest(account: ReturnType<typeof buyerAccount>, balance: R
     });
 
   const start = await balance(account.address);
-  console.log(`   buyer balance: ${ccd(start)}`);
+  console.log(`   buyer balance: ${amountOf(start, priceAsset)}`);
 
   const fakeA = await startFakeSeller({ payTo: IMPOSTOR, network });
   const fakeB = await startFakeSeller({ payTo: IMPOSTOR, network });
@@ -301,7 +302,7 @@ async function negativeTest(account: ReturnType<typeof buyerAccount>, balance: R
   const received = fakeA.payments() + fakeB.payments() + fakeC.payments();
   const unchanged = start !== null && end === start;
   console.log(`\n   signatures made with the buyer's key: ${signer.signatures()}; signed payments received by the fake sellers: ${received}`);
-  console.log(`   buyer balance: ${ccd(start)} → ${ccd(end)} ${unchanged ? green("(unchanged)") : red(start === null || end === null ? "(could not read)" : "(CHANGED)")}`);
+  console.log(`   buyer balance: ${amountOf(start, priceAsset)} → ${amountOf(end, priceAsset)} ${unchanged ? green("(unchanged)") : red(start === null || end === null ? "(could not read)" : "(CHANGED)")}`);
   const passed = outcomes.length === 3 && outcomes.every(Boolean) && signer.signatures() === 0 && received === 0 && unchanged && buyerSide !== false;
   console.log(passed
     ? green(`   Negative test passed: all three refused before signing${buyerSide ? ", the buyer without a proof refused by the gateway" : ""}, nothing paid.`)

@@ -192,7 +192,10 @@ All on Concordium testnet. The [README](../README.md#live-links-testnet) has the
   - Network: `NETWORK=ccd:9dd9ca4d19e9393877d2c44b70f89acb`
   - Registry: `TRUSTED_REGISTRY=ccd:9dd9ca4d19e9393877d2c44b70f89acb:10082.0` (mainnet CIS-8004 `<10082,0>`), on the buyer and the gateway. The buyer's `token_address` lookups and the gateway's dashboard link read it; both refuse a registry on another chain than `NETWORK`.
   - MCP: `CONCORDIUM_MCP_NETWORK=mainnet`
-- **Stablecoin pricing.** Switch from CCD with `PRICE_ASSET=USDR` (StablR's protocol-level token, 6 decimals) or `EURR`. The x402 Concordium scheme already supports PLT `TokenUpdate` transfers, and the buyer's spend controls recognise USDR as a USD-pegged default asset. The facilitator needs the matching `maxAmount` entry.
+- **Stablecoin pricing (code ready, not yet run live).** Set `PRICE_ASSET=EURR` (or `USDR`) and `PRICE_AMOUNT` in the
+  token's smallest unit on the gateway, `MAX_AMOUNTS=EURR=200000` on the facilitator, and `PRICE_ASSET` / `MAX_PRICE` on
+  the buyer. The x402 Concordium scheme builds PLT `TokenUpdate` transfers; the buyer takes the token's decimals from its
+  own table, never from the seller, and reads its token balance from the account's token list. Fees stay sponsored in CCD.
 - **Facilitator hardening.**
   - Keep the sponsor key in a KMS-backed signer (`toConcordiumFacilitatorSigner` accepts any `AccountSigner`).
   - Add rate limits per payer.

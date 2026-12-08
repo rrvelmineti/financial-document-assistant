@@ -10,6 +10,7 @@
  *           CCD_SUBMIT=wallet-proxy, and the buyer's usual optional settings (CONCORDIUM_MCP_URL, WARMUP_SECONDS, ...)
  * Nothing secret is written to stdout or stderr.
  */
+import { budget } from "./asset.js";
 import { knownSellers, type Limits, payingFetch } from "./pay.js";
 import { askOne, checkSellerIdentity, discover, type Emit, makeWaker, payEvents, type PurchaseEvent, reportingSigner, trustEvent, trustSeller } from "./purchase.js";
 import { sellerProofChecker } from "./seller-identity.js";
@@ -19,7 +20,7 @@ import { warmupTimeoutMs } from "./warmup.js";
 
 export type TryEvent =
   | PurchaseEvent
-  | { type: "balance"; address: string; microccd: string | null }
+  | { type: "balance"; address: string; microccd: string | null; asset: string }
   | { type: "done"; paid: string; status: string | null; transaction: string | null; auditId: string | null; endpoint: string; maxRssMb: number }
   | { type: "error"; message: string };
 
@@ -42,9 +43,10 @@ async function main() {
   const emit: Emit = write;
   const network = process.env.NETWORK || TESTNET_CAIP2;
   assertRegistryOn(network);
-  const limits: Limits = { network, asset: "CCD", maxAmount: BigInt(process.env.MAX_PRICE_MICROCCD || "100000") };
+  const { asset, maxAmount } = budget();
+  const limits: Limits = { network, asset, maxAmount };
   const account = buyerAccount();
-  const balance = balanceReader(network);
+  const balance = balanceReader(network, asset);
   const wake = makeWaker(warmupTimeoutMs(), emit);
 
   const { given, candidates } = await discover(process.env, emit);
@@ -59,7 +61,7 @@ async function main() {
   const signer = reportingSigner(account.signer, account.address, emit);
   const pay = payingFetch({ address: account.address, signer }, limits, knownSellers(seller), { ...payEvents(emit), sellerIdentity });
   const start = await balance(account.address);
-  write({ type: "balance", address: account.address, microccd: start === null ? null : start.toString() });
+  write({ type: "balance", address: account.address, microccd: start === null ? null : start.toString(), asset });
   const outcome = await askOne(question, { pay, balance, address: account.address, network, endpoint }, emit);
   write({
     type: "done", paid: outcome.paid.toString(), status: outcome.status, transaction: outcome.transaction, auditId: outcome.auditId, endpoint,

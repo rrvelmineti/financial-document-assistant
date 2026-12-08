@@ -7,11 +7,12 @@
  *   npm run a2a-ask -- --demo      one verified question (must be charged) and one not in the documents (must be free)
  *
  * Env: BUYER_ADDRESS + BUYER_PRIVATE_KEY (or BUYER_WALLET_FILE); optional AGENT_TOKEN_ADDRESS (else the registry
- * is searched for AGENT_QUERY, default "verifiedanswers"); MAX_PRICE_MICROCCD; WARMUP_SECONDS;
+ * is searched for AGENT_QUERY, default "verifiedanswers"); PRICE_ASSET, MAX_PRICE (MAX_PRICE_MICROCCD); WARMUP_SECONDS;
  * CCD_SUBMIT=wallet-proxy to read the nonce and balances over HTTPS instead of gRPC on port 20000.
  * A2A_URL: only while the pinned card does not advertise an A2A endpoint yet (before the re-pin), an A2A endpoint on
  * the SAME origin as the trusted card's x402 endpoint; refused otherwise, and ignored once the card advertises one.
  */
+import { budget } from "./asset.js";
 import { getExplorerTxUrl } from "@x402/concordium";
 import { payingA2a, X402_EXTENSION_URI } from "./a2a-pay.js";
 import { fetchOwnRecord, ownRecordVerdict } from "./audit.js";
@@ -20,7 +21,7 @@ import { type Limits, type Offer, offerPrice } from "./pay.js";
 import { assertRegistryOn, lookupAgent, type RegisteredSeller, searchAgents, TESTNET_CAIP2, tokenAddressOf, verifyAgent } from "./registry.js";
 import { sellerProofChecker } from "./seller-identity.js";
 import { verifyEvmLink } from "./evm-link.js";
-import { balanceReader, buyerAccount, ccd } from "./wallet.js";
+import { balanceReader, buyerAccount, amountOf } from "./wallet.js";
 import { servicesToWake, wakeServices, warmupTimeoutMs } from "./warmup.js";
 
 // docs/DEMO-QUESTIONS.md: stable under the strict verifier.
@@ -35,7 +36,7 @@ const dim = (s: string) => `\x1b[2m${s}\x1b[0m`;
 const step = (n: number, s: string) => console.log(`\n${bold(`${n}. ${s}`)}`);
 
 const network = process.env.NETWORK || TESTNET_CAIP2;
-const maxAmount = BigInt(process.env.MAX_PRICE_MICROCCD || "100000");
+const { asset: priceAsset, maxAmount } = budget(); // PRICE_ASSET (default CCD), MAX_PRICE in its smallest units
 const args = process.argv.slice(2);
 const demo = args.includes("--demo");
 const question = args.filter((a) => a !== "--demo").join(" ").trim();
@@ -89,8 +90,8 @@ function a2aEndpoint(seller: RegisteredSeller): string {
 async function main() {
   assertRegistryOn(network);
   const account = buyerAccount();
-  const balance = balanceReader(network);
-  const limits: Limits = { network, asset: "CCD", maxAmount };
+  const balance = balanceReader(network, priceAsset);
+  const limits: Limits = { network, asset: priceAsset, maxAmount };
 
   step(1, "Find the seller in the Concordium Agent Registry, check its pinned card hash and its Verified by Concordium badge");
   const seller = await findSeller();
@@ -124,7 +125,7 @@ async function main() {
 
   step(4, "Ask over A2A (message/send: payment-required → payment-submitted → completed or verified)");
   const start = await balance(account.address);
-  console.log(`   balance: ${ccd(start)}`);
+  console.log(`   balance: ${amountOf(start, priceAsset)}`);
   let failures = 0;
   let paid = 0n;
   for (const { question: q, expect } of plan) {
@@ -145,7 +146,7 @@ async function main() {
       paid += BigInt(body.charge?.amount ?? 0);
     } else console.log(dim("   settlement: none — our signed transaction was never submitted"));
     const after = await balance(account.address);
-    if (before !== null && after !== null) console.log(`   balance: ${ccd(before)} → ${ccd(after)} (${after === before ? "unchanged" : `-${ccd(before - after)}`})`);
+    if (before !== null && after !== null) console.log(`   balance: ${amountOf(before, priceAsset)} → ${amountOf(after, priceAsset)} (${after === before ? "unchanged" : `-${amountOf(before - after, priceAsset)}`})`);
 
     let auditOk = false;
     if (body.audit_url) {
@@ -170,7 +171,7 @@ async function main() {
 
   step(5, "Summary");
   const end = await balance(account.address);
-  console.log(`   asked ${plan.length} over A2A, paid for verified answers: ${ccd(paid)}; balance ${ccd(start)} → ${ccd(end)}`);
+  console.log(`   asked ${plan.length} over A2A, paid for verified answers: ${amountOf(paid, priceAsset)}; balance ${amountOf(start, priceAsset)} → ${amountOf(end, priceAsset)}`);
   if (failures) {
     console.log(red(`   ${failures} expectation(s) failed`));
     process.exitCode = 1;
