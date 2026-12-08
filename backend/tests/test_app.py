@@ -571,8 +571,8 @@ class DateRuleTests(unittest.TestCase):
                     "citations": [{"passage": "P2", "quote": "Net Income (Loss) 15,259,556 (9,378,885)"}]},
                    [DIF_ROW, uncited], "m", DIF_QUESTION, page_text=dif_page)          # cites page 9, header is on page 3
         self.assertEqual(r["status"], "unverified")
-        for page, said in (("as of Septem ber 30, 2025", "At Sept. 30, 2025 assets were $ 15,259,556."),
-                           ("30 September 2025", "On September 30th, 2025, assets were $ 15,259,556.")):
+        for page, said in (("as of Septem ber 30, 2025", "At Sept. 30, 2025 net income was $ 15,259,556."),
+                           ("30 September 2025", "On September 30th, 2025, net income was $ 15,259,556.")):
             r = verify(answer(said, "Net Income (Loss) 15,259,556 (9,378,885)"), [DIF_ROW], "m", "Assets in 2025?",
                        page_text=lambda d, p, t=page: t)
             self.assertEqual(r["status"], "answered", said)
@@ -607,7 +607,7 @@ class DateRuleThroughTheAppTests(AppTestCase):
         r = self.client.post("/api/ask", json={"question": DIF_QUESTION}).json()
         self.assertNotIn("December 31", " ".join(p["text"] for p in r["passages"]))    # not in what was retrieved
         self.assertEqual((r["status"], r["verifier_version"]), ("answered", VERIFIER_VERSION))
-        self.assertEqual(VERIFIER_VERSION, "quote-and-figure/3")
+        self.assertEqual(VERIFIER_VERSION, "quote-and-figure/4")
 
 
 class VerifierVersionTests(AppTestCase):
@@ -778,3 +778,84 @@ class SpaRoutingTests(AppTestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+NET_COST = passage("Statement of Net Cost\nNet cost of operations 1,833 billion\nTotal revenue 5,235 billion")
+
+
+class FigureContextTests(unittest.TestCase):
+    """quote-and-figure/4: each figure keeps its quote's scale, sign, direction and line item."""
+
+    QUOTE = "Net cost of operations 1,833 billion"
+
+    def check(self, text, *quotes, p=NET_COST, question="", page_text=None):
+        return verify(answer(text, *(quotes or (self.QUOTE,))), [p], "m", question, page_text=page_text)
+
+    def test_the_right_figure_passes(self):
+        r = self.check("The net cost of operations was 1,833 billion.")
+        self.assertEqual(r["status"], "answered", r.get("reason"))
+
+    def test_review_findings_are_withheld(self):
+        for text, why in (("The net cost of operations was 1,833 million.", "billions in the source"),
+                          ("Total revenue was 1,833 billion.", "cost operations"),
+                          ("The government ran a surplus of 1,833 billion.", "opposite")):
+            r = self.check(text)
+            self.assertEqual(r["status"], "unverified", text)
+            self.assertIn(why, r["reason"], text)
+            self.assertIsNone(r["answer"])
+
+    def test_scale_from_the_page_header(self):
+        self.assertEqual(verify(answer("Net income was 3,260 thousand.", "Net income: 3,260"), [STATEMENT], "m")["status"],
+                         "answered")
+        r = verify(answer("Net income was 3,260 million.", "Net income: 3,260"), [STATEMENT], "m")
+        self.assertEqual(r["status"], "unverified")
+        self.assertIn("thousands in the source, not millions", r["reason"])
+        self.assertEqual(verify(answer("Net income was $3.3bn.", "Net income was $3.3 billion"),
+                                [passage("Net income was $3.3 billion")], "m")["status"], "answered")
+        self.assertEqual(verify(answer("Net income was $3.3m.", "Net income was $3.3 billion"),
+                                [passage("Net income was $3.3 billion")], "m")["status"], "unverified")
+
+    def test_a_figure_in_parentheses_is_negative(self):
+        page = passage("Net Income (Loss) 15,259,556 (9,378,885)")
+        quote = "Net Income (Loss) 15,259,556 (9,378,885)"
+        self.assertEqual(verify(answer("In 2023 the fund had a net loss of $9,378,885 thousand.", quote), [page], "m",
+                                "Net income in 2023?")["status"], "answered")
+        self.assertEqual(verify(answer("In 2023 net income (loss) was (9,378,885) thousand.", quote), [page], "m",
+                                "Net income in 2023?")["status"], "answered")
+        r = verify(answer("In 2023 net income was 9,378,885 thousand.", quote), [page], "m", "Net income in 2023?")
+        self.assertEqual(r["status"], "unverified")
+        self.assertIn("negative in the source", r["reason"])
+
+    def test_a_decrease_is_not_an_increase(self):
+        q = "The budget deficit decreased by $41.4 billion (2.3 percent) to $1.8 trillion and net operating cost"
+        p = passage(q)
+        r = verify(answer("The budget deficit increased by $41.4 billion (2.3 percent) to $1.8 trillion.", q), [p], "m")
+        self.assertEqual(r["status"], "unverified")
+        self.assertIn("opposite", r["reason"])
+
+    def test_the_documented_demo_answers_still_pass(self):
+        """The answers and quotes recorded in docs/DEMO-QUESTIONS.md (3 of 3 runs each under /3)."""
+        cases = [
+            ("For fiscal year 2025, the budget deficit decreased by $41.4 billion (2.3 percent) to $1.8 trillion.",
+             "• The budget deficit decreased by $41.4 billion (2.3 percent) to $1.8 trillion and net operating cost"),
+            ("During FY 2025, the government's gross costs were $8.1 trillion.",
+             "• The government's gross costs of $8.1 trillion, less $752.2 billion in revenues earned for goods and"),
+            ("The government's gross costs were $8.1 trillion in FY 2025.",
+             "• The government's gross costs of $8.1 trillion, less $752.2 billion in revenues earned for goods and"),
+            ("The debt-to-GDP ratio was 99 percent at the end of FY 2025.",
+             "The debt was 99 percent of GDP at the end of FY 2025."),
+            ("The Financial Report is prepared from the financial information provided by 167 federal consolidation "
+             "entities, and there are a total of 167 entities that meet the consolidation criteria.",
+             "The Financial Report is prepared from the financial information provided by 167 federal consolidation"),
+            ("A total of 167 federal consolidation entities provided financial information for the Financial Report.",
+             "The Financial Report is prepared from the financial information provided by 167 federal consolidation"),
+            ("The Financial Report is prepared from financial information provided by 167 federal consolidation entities.",
+             "The Financial Report is prepared from the financial information provided by 167 federal consolidation"),
+        ]
+        for text, quote in cases:
+            r = verify(answer(text, quote), [passage(quote + " entities.")], "m", "FY 2025?")
+            self.assertEqual(r["status"], "answered", f"{text}: {r.get('reason')}")
+        for text in (DIF_ANSWER, DIF_ANSWER.replace("net income", "Net Income")):
+            r = verify(answer(text, "Net Income (Loss) 15,259,556 (9,378,885)"), [DIF_ROW], "m", DIF_QUESTION,
+                       page_text=dif_page)
+            self.assertEqual(r["status"], "answered", f"{text}: {r.get('reason')}")

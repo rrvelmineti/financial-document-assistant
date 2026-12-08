@@ -13,9 +13,10 @@ from . import gemini
 
 NOT_FOUND = "Not found in these documents."
 # Bump when the rules in verify() change, so audit records say which rules judged an answer.
-# /3 is the strict rule set that paid answers need: /2 plus the date rule (the day of a date may come from the
-# cited page). /2 was strict without it; /1 is the earlier lenient one (VERIFY_MODE=lenient).
-VERIFIER_VERSION = "quote-and-figure/3"
+# /4 is the strict rule set that paid answers need: /3 plus the figure-context rules (each figure keeps its
+# quote's scale, sign, direction and line item; see figure_context_problem). /3 added the date rule (the day of a
+# date may come from the cited page); /2 was strict without it; /1 is the earlier lenient one (VERIFY_MODE=lenient).
+VERIFIER_VERSION = "quote-and-figure/4"
 LENIENT_VERIFIER_VERSION = "quote-and-figure/1"
 NUMBER = re.compile(r"\d[\d,]*(?:\.\d+)?")
 YEAR = re.compile(r"(?:19|20)\d\d")
@@ -93,6 +94,137 @@ def mask_supported_dates(answer, page_texts):
     for pattern in DATES_IN_ANSWER:
         answer = pattern.sub(blank, answer)
     return answer
+
+
+# --- quote-and-figure/4: a figure must mean in the answer what it means in its quote ----------------------
+# Finding a figure's digits in a quote is not enough: "1,833 million" is not "1,833 billion", "(1,833)" is not
+# "1,833", a surplus is not a net cost, and total revenue is not net cost of operations. For every figure in the
+# answer that comes from a quote, at least one cited occurrence of it must agree on all four of these.
+
+SCALES = {"thousand": 3, "thousands": 3, "k": 3, "million": 6, "millions": 6, "mn": 6, "m": 6,
+          "billion": 9, "billions": 9, "bn": 9, "b": 9, "trillion": 12, "trillions": 12, "tn": 12, "t": 12}
+_SCALE_WORD = re.compile(r"(thousand|million|billion|trillion)")        # read with spaces removed ("b illion")
+_SCALE_ABBR = re.compile(r"(bn|tn|mn|[kmbt])\b", re.IGNORECASE)            # only directly attached: "$1.8T", "41bn"
+_PAGE_SCALE = re.compile(r"in(thousands|millions|billions|trillions)")    # "(Dollars in Thousands)", spaces removed
+# Direction words, on two separate axes. Reports state deficits and costs as positive numbers, so the sign alone
+# says little: what matters is that the answer does not turn a cost into a surplus (what the line is) or a decrease
+# into an increase (how it moved). "The deficit increased" uses both axes and must match the quote on each.
+NATURE_WORDS = {
+    "negative": ("deficit", "deficits", "loss", "losses", "cost", "costs", "expense", "expenses", "shortfall",
+                 "outflow", "outflows", "negative"),
+    "positive": ("surplus", "surpluses", "profit", "profits", "gain", "gains", "income", "inflow", "inflows",
+                 "positive"),
+}
+CHANGE_WORDS = {
+    "negative": ("decrease", "decreased", "decreases", "decline", "declined", "fell", "lower", "reduced"),
+    "positive": ("increase", "increased", "increases", "rose", "grew", "higher"),
+}
+# Words that do not name a line item (or name every line item).
+LABEL_STOPWORDS = frozenset("""a an the of to in on at by for from with and or as is was were are be been its it their
+    this that these those than total net gross fiscal year years fy ended ending end dollars percent per amount
+    reported report about approximately during which""".split()) | frozenset(SCALES)
+_WORD = re.compile(r"[a-z]+")
+
+
+def _occurrences(text):
+    """(number, start, end, text) for every number in `text`, with split thousands groups joined first."""
+    text = SPLIT_THOUSANDS.sub(r"\1,", text or "")
+    return [(m.group().replace(",", "").rstrip("."), m.start(), m.end(), text) for m in NUMBER.finditer(text)]
+
+
+def _scale_after(after):
+    squeezed = re.sub(r"\s+", "", after).lower()
+    m = _SCALE_WORD.match(squeezed)
+    if m:
+        return SCALES[m.group(1)]
+    m = _SCALE_ABBR.match(after)
+    return SCALES[m.group(1).lower()] if m else None
+
+
+def _page_scale(*texts):
+    found = {SCALES[w] for t in texts for w in _PAGE_SCALE.findall(re.sub(r"\s+", "", t or "").lower())}
+    return found.pop() if len(found) == 1 else None
+
+
+def _negative(text, start, end):
+    """Written as negative: "-1,833", "−$1,833" or "(1,833)"."""
+    before, after = text[:start].rstrip(" $"), text[end:]
+    return before.endswith(("-", "−")) or (before.endswith("(") and after.lstrip().startswith(")"))
+
+
+def _words(text):
+    return _WORD.findall(text.lower())
+
+
+def _direction(words, axis=NATURE_WORDS):
+    neg, pos = any(w in axis["negative"] for w in words), any(w in axis["positive"] for w in words)
+    return "negative" if neg and not pos else "positive" if pos and not neg else None
+
+
+def _label(text, start, end):
+    """The words naming the figure's line item in a quote: up to 6 words before it and 4 after it."""
+    near = _words(text[:start])[-6:] + _words(text[end:])[:4]
+    return [w for w in near if w not in LABEL_STOPWORDS and len(w) > 2]
+
+
+def _same_word(a, b):
+    return a == b or (len(a) >= 4 and len(b) >= 4 and a[:4] == b[:4])
+
+
+def figure_context_problem(number, answer_occurrence, quote_occurrences, page_scales):
+    """None when some quote occurrence of `number` agrees with the answer's on scale, sign, direction and line
+    item; otherwise the first disagreement, in words. `page_scales[i]` is the scale the i-th occurrence's page
+    states (or None)."""
+    _, a_start, a_end, a_text = answer_occurrence
+    a_scale = _scale_after(a_text[a_end:])
+    a_negative = _negative(a_text, a_start, a_end)
+    a_window = _words(a_text[:a_start])[-10:] + _words(a_text[a_end:])[:6]
+    a_near = _words(a_text[:a_start])[-8:]
+    a_directions = (_direction(a_near), _direction(a_near, CHANGE_WORDS))
+    problems = []
+    for (_, q_start, q_end, q_text), page_scale in zip(quote_occurrences, page_scales):
+        q_scale = _scale_after(q_text[q_end:]) or page_scale
+        if a_scale is not None and q_scale is not None and a_scale != q_scale:
+            names = {3: "thousand", 6: "million", 9: "billion", 12: "trillion"}
+            problems.append(f"{number} is in {names[q_scale]}s in the source, not {names[a_scale]}s")
+            continue
+        q_negative = _negative(q_text, q_start, q_end)
+        q_words = _words(q_text)
+        if q_negative != a_negative and not (q_negative and _direction(a_window) == "negative") \
+                and not (a_negative and _direction(q_words) == "negative"):
+            problems.append(f"{number} is {'negative' if q_negative else 'positive'} in the source")
+            continue
+        q_directions = (_direction(q_words), _direction(q_words, CHANGE_WORDS))
+        if any(a and q and a != q for a, q in zip(a_directions, q_directions)):
+            problems.append(f"{number} is described as the opposite of what the source says")
+            continue
+        label = _label(q_text, q_start, q_end)
+        if label and not any(_same_word(w, a) for w in label for a in a_window):
+            problems.append(f"{number} belongs to \"{' '.join(label)}\" in the source, which the answer does not name")
+            continue
+        return None
+    return problems[0] if problems else None
+
+
+def figure_context_problems(answer, citations, page_text):
+    """Every figure of the answer that a quote supplies, checked against that quote (see figure_context_problem).
+    Figures no quote contains (years from the question or page, the day of a date) are left to the other rules."""
+    problems = []
+    for occurrence in _occurrences(answer):
+        number = occurrence[0]
+        if YEAR.fullmatch(number):
+            continue
+        quoted, scales = [], []
+        for c in citations:
+            for q in _occurrences(c["quote"]):
+                if q[0] == number:
+                    quoted.append(q)
+                    scales.append(_page_scale(c.get("context", ""), page_text(c["document_id"], c["page"])))
+        if quoted:
+            problem = figure_context_problem(number, occurrence, quoted, scales)
+            if problem:
+                problems.append(problem)
+    return problems
 
 
 def build_prompt(question, passages):
@@ -182,6 +314,12 @@ def verify(raw, passages, model, question="", strict=True, page_text=None):
     if unsupported:
         return {**base, **checked, "status": "unverified",
                 "reason": f"The answer contains figures not in {where}: " + ", ".join(unsupported) + "."}
+    if strict:
+        mismatched = figure_context_problems(checked_answer, citations, page_text)
+        if mismatched:
+            return {**base, **checked, "figures_unsupported": len(mismatched), "status": "unverified",
+                    "reason": "A figure does not mean in the answer what it means in its quote: "
+                              + "; ".join(dict.fromkeys(mismatched)) + "."}
     return {**base, **checked, "status": "answered", "answer": answer.strip()}
 
 
