@@ -383,8 +383,13 @@ def answer_question(question, store, settings, opener=None, document_ids=None, f
     if fault_injection and fault is None:
         fault = {"applied": False, "original": None, "injected": None, "reason": "The model did not answer."}
     if not passages:
-        return with_fault({"status": "not_found", "answer": NOT_FOUND, "citations": [], "passages": [],
-                           "reason": "No documents have been uploaded yet." if not store.list_documents() else None})
+        if not store.list_documents():
+            reason = "No documents have been uploaded yet."
+        elif document_ids is not None:
+            reason = "The selected documents have no searchable passages." if document_ids else "No documents were selected."
+        else:
+            reason = None
+        return with_fault({"status": "not_found", "answer": NOT_FOUND, "citations": [], "passages": [], "reason": reason})
     if not settings.ai_enabled:
         return with_fault({"status": "no_ai", "answer": None, "citations": [], "passages": shown,
                            "reason": "No Gemini key is set, so here are the most relevant passages instead of an answer."})

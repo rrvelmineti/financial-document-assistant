@@ -24,6 +24,8 @@ FRONTEND = ROOT / "frontend" / "dist"
 
 class Ask(BaseModel):
     question: str = Field(min_length=3, max_length=1000)
+    # None (or omitted): search every document. A list: only those documents; an empty list selects none,
+    # and the answer is not_found ("No documents were selected.") without asking Gemini.
     document_ids: list[int] | None = None
     # Demo only: alter one figure in the model's answer before verification (needs DEMO_FAULT_INJECTION=1).
     fault_injection: bool = False

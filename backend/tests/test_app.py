@@ -141,6 +141,57 @@ class RetrievalTests(AppTestCase):
         self.assertAlmostEqual(float((v[0] ** 2).sum()), 1.0, places=5)
 
 
+def many_passages(n=120):
+    """A text file of about n passages that all match questions about net income."""
+    return "\n".join(f"Net income for branch {i} was {i * 7:,} thousand dollars this year." for i in range(n * 16)).encode()
+
+
+class DocumentFilterTests(AppTestCase):
+    """US-2: "I can leave documents out of the search"."""
+
+    def setUp(self):
+        super().setUp()
+        self.client_with({"found": False, "answer": "", "citations": []})
+        self.store = self.client.app.state.store
+        self.report = self.upload().json()["document"]["id"]
+        self.other = self.upload(many_passages(), "branches.txt").json()["document"]["id"]
+
+    def test_only_the_selected_documents_are_searched(self):
+        for ids in ([self.report], [self.other]):
+            hits = self.store.search("What was net income?", 10, ids)
+            self.assertTrue(hits)
+            self.assertEqual({h["document_id"] for h in hits}, set(ids))
+        both = self.store.search("What was net income?", 1000, [self.report, self.other])
+        self.assertEqual({h["document_id"] for h in both}, {self.report, self.other})
+        self.assertEqual(len(both), self.store.stats()["passages_indexed"])
+
+    def test_a_selected_document_whose_passages_rank_low_is_still_searched(self):
+        """Known issue 7: the filter was applied to the top k*8 = 80 hits only. The other document has more than 80
+        passages that match better, so the selected report's passages were never seen and nothing came back."""
+        self.assertGreater(self.store.get_document(self.other)["chunks"], 80)
+        ranked = self.store.search("net income for branch thousand dollars", 100)
+        self.assertTrue(all(h["document_id"] == self.other for h in ranked[:80]))
+        hits = self.store.search("net income for branch thousand dollars", 10, [self.report])
+        self.assertEqual(len(hits), min(10, self.store.get_document(self.report)["chunks"]))
+        self.assertEqual({h["document_id"] for h in hits}, {self.report})
+
+    def test_through_the_api(self):
+        r = self.client.post("/api/ask", json={"question": "net income for branch", "document_ids": [self.report]}).json()
+        self.assertTrue(r["passages"])
+        self.assertEqual({p["filename"] for p in r["passages"]}, {"harbor.pdf"})
+
+    def test_an_empty_list_selects_no_documents(self):
+        self.assertEqual(self.store.search("What was net income?", 10, []), [])
+        r = self.client.post("/api/ask", json={"question": "What was net income?", "document_ids": []}).json()
+        self.assertEqual((r["status"], r["passages"], r["reason"]), ("not_found", [], "No documents were selected."))
+        self.assertEqual(self.opener.sent, [])                     # Gemini was not asked
+
+    def test_unknown_document_ids_find_nothing_and_say_so(self):
+        r = self.client.post("/api/ask", json={"question": "What was net income?", "document_ids": [999]}).json()
+        self.assertEqual((r["status"], r["passages"]), ("not_found", []))
+        self.assertEqual(r["reason"], "The selected documents have no searchable passages.")
+
+
 class AnswerTests(AppTestCase):
     def ask(self, question="What was net income?"):
         return self.client.post("/api/ask", json={"question": question}).json()

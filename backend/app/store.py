@@ -175,13 +175,30 @@ class Store:
         return bool(deleted)
 
     def search(self, query, k, document_ids=None):
-        """Top-k passages with document name, page and similarity score."""
+        """Top-k passages with document name, page and similarity score.
+
+        document_ids None searches every document. A list searches only those documents, inside the index (so
+        a selected document's passages are found however low they rank overall); an empty list selects none.
+        """
+        allowed = None
+        if document_ids is not None:
+            wanted = {int(i) for i in document_ids}
+            if not wanted:
+                return []
+            with self.engine.connect() as conn:
+                allowed = [r.id for r in conn.execute(
+                    select(chunks.c.id).join(documents)
+                    .where(chunks.c.document_id.in_(wanted), documents.c.embedder == self.embedder.name))]
+            if not allowed:
+                return []
         if self.index.ntotal == 0:
             return []
         q = np.asarray(self.embedder.embed_query(query), dtype=np.float32)[None, :]
-        wanted = set(document_ids or [])
-        fetch = min(self.index.ntotal, k * 8 if wanted else k)
-        scores, ids = self.index.search(q, fetch)
+        if allowed is None:
+            scores, ids = self.index.search(q, min(k, self.index.ntotal))
+        else:
+            selector = faiss.IDSelectorBatch(np.array(allowed, dtype=np.int64))
+            scores, ids = self.index.search(q, min(k, len(allowed)), params=faiss.SearchParameters(sel=selector))
         hits = [(int(i), float(s)) for i, s in zip(ids[0], scores[0]) if i != -1]
         if not hits:
             return []
@@ -192,12 +209,10 @@ class Store:
         out = []
         for i, score in hits:
             r = rows.get(i)
-            if r is None or (wanted and r.document_id not in wanted):
+            if r is None:                               # deleted since the search
                 continue
             out.append({"chunk_id": i, "document_id": r.document_id, "filename": r.filename,
                         "page": r.page, "text": r.text, "context": r.context, "score": round(score, 4)})
-            if len(out) == k:
-                break
         return out
 
     def page_text(self, document_id, page):
