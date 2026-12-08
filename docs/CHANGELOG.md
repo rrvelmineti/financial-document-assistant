@@ -1,5 +1,24 @@
 # Changelog
 
+## 2026-12-08 (review fixes)
+
+**Pay on verify**
+- Free outcomes (withheld, not found, answered with a rejected citation, engine errors) return only the status, the reason and `citations_count`: no answer text and no quotes. A buyer could otherwise steer a question into a free outcome and read the figure from the quote. Their audit records keep a SHA-256 of each quote instead of the text, so the receipt view, the demo buyer's public records and the dashboard cannot leak it either.
+- Verifier `quote-and-figure/4`: each figure must keep its quote's scale, sign, direction and line-item words. "1,833 million", "Total revenue was 1,833 billion" and "a surplus of 1,833 billion" against "Net cost of operations 1,833 billion" are now withheld and free. The documented demo answers still pass, and replaying the 15 answered evaluation results withholds none.
+
+**Trust**
+- `/try` pins the demo buyer to the gateway's own token (`AGENT_TOKEN_ADDRESS`) and is disabled without it. It used to pay the newest registered agent whose URI matched "verifiedanswers".
+- The buyer takes `TRUSTED_SELLERS`, an allowlist of token addresses, for searches by name.
+
+**Hardening**
+- The facilitator refuses to start without `FACILITATOR_TOKEN` (`FACILITATOR_ALLOW_OPEN=1` for local tests only).
+- Migration `003_no_truncate.sql`: `TRUNCATE audit_records` is rejected like UPDATE and DELETE.
+- Audit appends are retried three times on every transport; failures that remain are counted on `/health` as `audit_write_failures`. A verified HTTP answer is not settled when the audit store does not answer.
+
+**Docs**
+- `docs/FIX-PLAN.md`: the plan for these fixes, the demo video and deeper Concordium integration.
+- The write-up leads with three points (pay on verify, trust through the registry, audit), drops the CIS-8 demonstration link from the pitch and updates the honest limitations.
+
 ## 2026-12-08
 
 **Gateway**

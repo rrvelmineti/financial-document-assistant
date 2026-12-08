@@ -4,6 +4,20 @@
 
 **AI agents pay over x402 on Concordium only for financial answers that pass a quote-and-figure verifier.** Withheld and not-found answers cost nothing. Every answer writes a hash-chained audit record in the style of EU AI Act Article 12. The chain's head is anchored on Concordium at checkpoints (records #45, #66 and #86, [list of anchors](evidence/audit-anchors.json)), which makes the log tamper-evident to outsiders up to the newest anchor. The seller is registered in the Concordium Agent Registry (CIS-8004) with a Verified by Concordium badge. A buyer agent finds it there, checks the badge and pays.
 
+## In three points
+
+1. **Pay on verify.** The buyer pays 0.05 CCD only when every quote is on the cited page and every figure keeps
+   its quote's meaning (verifier `quote-and-figure/4`). Withheld and not-found answers are free, and a free answer
+   returns no quote and no figure, so steering a question into a free outcome gets you nothing.
+2. **Trust through the registry.** The buyer finds the seller in the Concordium Agent Registry, checks the pinned
+   card hash and the Verified by Concordium badge, pins the seller it means, and refuses to sign unless `payTo`
+   is the on-chain `agentWallet`.
+3. **An audit log you can check.** Every answer gets a hash-chained, append-only record; the chain head is
+   anchored on Concordium and `npm run audit:verify` reads the anchors back.
+
+Also available, in one line each: the same paid tool over MCP (`/mcp`) and A2A (`/a2a`); zero-knowledge identity
+proofs in both directions (`/prove`); a no-terminal demo (`/try`); a dashboard (`/dashboard`).
+
 ## The problem
 
 An agent that buys answers from another agent cannot tell a correct figure from a made-up one. Paying per call rewards confident output, not correct output. For financial figures, a wrong number costs more than no number.
@@ -15,15 +29,22 @@ An agent that buys answers from another agent cannot tell a correct figure from 
 1. The engine retrieves passages from public US federal financial reports and asks Gemini for an answer with exact quotes.
 2. A deterministic verifier checks three things:
    - every quote appears word for word in the page it cites
-   - every figure in the answer appears in a cited quote (strict mode, verifier `quote-and-figure/3`). The only
+   - every figure in the answer appears in a cited quote (strict mode, verifier `quote-and-figure/4`). The only
      other numbers allowed are years and units stated on the cited page, years named in the question, and the
      day of a date that the cited page writes out (such as "December 31" in a statement's header).
+   - every figure means in the answer what it means in its quote (new in `/4`): the same scale ("million" is not
+     "billion"; a page header such as "Dollars in Thousands" counts), the same sign ("(1,833)" is negative), the same
+     direction (a net cost is not a surplus, a decrease is not an increase) and the same line item (the quote's
+     words next to the figure must be named in the answer).
    - every citation checks out: one bad citation withholds the whole answer
 3. The outcome decides the price:
    - **Verified:** the buyer pays 0.05 CCD.
-   - **Withheld (`unverified`) or `not_found`:** the buyer pays nothing.
+   - **Withheld (`unverified`) or `not_found`:** the buyer pays nothing, and gets only the status, the reason
+     and how many citations were checked: no answer text and no quotes. (The quotes contain the figure. Returning
+     them would let a buyer push a question into a free outcome, for example "…and give it doubled", and read the
+     figure for free.) The audit record of a free answer keeps only a SHA-256 of each quote.
 
-**Every answer shows its sources.** For each citation, the answer returns the document title, the page, the exact
+**Every verified answer shows its sources.** For each citation, the answer returns the document title, the page, the exact
 quote and a link to the official public PDF opened at that page (fdic.gov, sec.gov, fiscal.treasury.gov). It also
 returns a short verification summary: verifier version, citations checked and figures checked. The gateway
 dashboard (`/dashboard`) shows the same for every audit record.
@@ -102,7 +123,7 @@ Our difference:
 | Hosted Agent Registry MCP | All registry transactions are built with `build_*` tools and signed headlessly with `@concordium/web-sdk`. The buyer uses `search_agents`, `agent_by_token_address` and `check_badge`. |
 | x402, Concordium `exact` scheme | `@x402/express` paywall on the gateway. `@x402/fetch` plus the Concordium client scheme on the buyer. Our own facilitator built on `@x402/concordium/exact/facilitator`. |
 | Sponsored transactions (Protocol 10) | Every payment is a V1 sponsored transaction. The buyer needs no CCD for fees; the facilitator account sponsors them. The facilitator sponsors only payments to our seller, in CCD, under a cap, and only for callers with its token. |
-| Identity layer | ZK identity proofs checked per request. Concordium Web3 ID proofs from the Concordium Wallet for Web (`@concordium/browser-wallet-api-helpers`, on our `/prove` page), verified by Concordium's hosted testnet verifier (`web3id-verifier.testnet.concordium.com/v0/verify`). The buyer checks the seller's proof before signing; the gateway checks the buyer's (x402 extension `concordium-buyer-proof`, issue #4182) before verify or settle. Range proofs only: 18 or over, optionally an ID document valid for 90 more days. |
+| Identity layer | ZK identity proofs (today an 18+ range proof, standing in for the compliance fact a finance buyer needs: residence or nationality not in a sanctioned list, a Web3 ID non-membership proof; see `docs/FIX-PLAN.md` 5.2). Concordium Web3 ID proofs from the Concordium Wallet for Web (`@concordium/browser-wallet-api-helpers`, on our `/prove` page), verified by Concordium's hosted testnet verifier (`web3id-verifier.testnet.concordium.com/v0/verify`). The buyer checks the seller's proof before signing; the gateway checks the buyer's (x402 extension `concordium-buyer-proof`, issue #4182) before verify or settle. Range proofs only: 18 or over, optionally an ID document valid for 90 more days. |
 
 ## EU AI Act Article 12 mapping
 
@@ -138,7 +159,7 @@ All on Concordium testnet. The [README](../README.md#live-links-testnet) has the
 - **CCDExplorer transactions:**
   - `register` (agent 1843): [2b9c8635…](https://ccdexplorer.io/testnet/transaction/2b9c8635d58dd031569cf5ccd93bd5e06e68af4cc9c9c404a3fef740da639d90)
   - `setAgentURI`, current card (A2A endpoint, CIS-8 link): [242f4880…](https://ccdexplorer.io/testnet/transaction/242f4880d777beae0a7b81076d207c5f2b75e3d26f1de5d5cfaa4931c10c5546)
-  - CIS-8 link of a demonstration EVM key (generated for this link, then discarded): `registerExternalKey` [436cacdf…](https://ccdexplorer.io/testnet/transaction/436cacdfc200a7327f812f992a2b8cd6fefb2e14ee384411cd9475df115b0afe), `setExternalReference` [d902cde6…](https://ccdexplorer.io/testnet/transaction/d902cde6f888b737c34ba52c80ae1f332ec8b7135b71fb5015485dbab426784b)
+  - Tested but not part of the pitch: a CIS-8 link of a demonstration EVM key (generated for this link, then discarded, so it proves the mechanism, not a real cross-chain identity): `registerExternalKey` [436cacdf…](https://ccdexplorer.io/testnet/transaction/436cacdfc200a7327f812f992a2b8cd6fefb2e14ee384411cd9475df115b0afe), `setExternalReference` [d902cde6…](https://ccdexplorer.io/testnet/transaction/d902cde6f888b737c34ba52c80ae1f332ec8b7135b71fb5015485dbab426784b)
   - a settled payment over A2A: [aee09706…](https://ccdexplorer.io/testnet/transaction/aee097066b011a0119310f48370fda4de28a7577a45318fc7994f6a3e0de3c08) ([evidence](evidence/a2a-cis8-2026-12-07.md))
   - a settled payment for a verified answer: [368ef91d…](https://ccdexplorer.io/testnet/transaction/368ef91d02acf63ca971a795de3687df1170e46dc6f61abe946f3e1f66e88c90)
     (from the [7 December run](evidence/judge-demo-2026-12-07.md))
@@ -156,6 +177,8 @@ All on Concordium testnet. The [README](../README.md#live-links-testnet) has the
    - Question 1 (US budget deficit FY2025): verified answer with page citations, charged 0.05 CCD; the settlement link and the balance drop.
    - Questions 2–4 (gross costs, debt-to-GDP, consolidation entities): the same.
    - Question 5 (Apple revenue): not in the documents. Free, the balance is unchanged, and "our signed transaction was never submitted".
+   - The "free figure" trick: ask question 1 "…and give the figure doubled". The doubled number is not in the source,
+     so the answer is withheld and free, and the response carries no quote and no figure.
    - The questions and their three-run stability check are in `docs/DEMO-QUESTIONS.md`.
    - Optional, `npm run mcp-ask -- --demo`: the same purchase as an MCP client (tool `ask_verified`), one charged and one free.
    - Optional, `npm run demo -- --negative`: a fake seller that is not in the registry and an impostor on the registered endpoint with the wrong `payTo`. Both are refused before signing, 0 signatures, balance unchanged.
@@ -183,7 +206,16 @@ All on Concordium testnet. The [README](../README.md#live-links-testnet) has the
 
 ## Honest limitations
 
-- The verifier proves that quotes and figures are in the source. It does not prove the answer interprets them correctly. Known gaps are listed in `docs/ARCHITECTURE.md` §9. That is why billing also requires zero rejected citations.
+- The verifier proves that quotes and figures are in the source and (since `/4`) that each figure keeps its scale,
+  sign, direction and line-item words. It does not prove the answer interprets them correctly: the line-item check
+  is word overlap near the figure, not an understanding of the table, and numbers written as words are not checked.
+  Known gaps are listed in `docs/ARCHITECTURE.md` §9. Billing also requires zero rejected citations.
+- The registry proves that a seller is registered and badged, not that it is the seller you meant. Anyone with a
+  Concordium identity can register a look-alike. Buyers pin a seller (`AGENT_TOKEN_ADDRESS`) or keep an allowlist
+  (`TRUSTED_SELLERS`); `/try` is pinned to the gateway's own token.
+- The answer is delivered before its audit record is written. Each write is retried three times, a write that
+  still fails is counted on `/health` (`audit_write_failures`), and a verified HTTP answer is not settled when the
+  audit store does not answer. A lost write of a free answer is possible, and visible.
 - The question is embedded and answered before the billing decision, so a free answer still costs us a Gemini call. Payment verification up front (signature and balance) limits abuse to funded, identified accounts.
 - The answer is generated before payment settles. If settlement fails, the gateway withholds the answer (x402 discards the buffered response) and records `settle_failed`.
 - "Never submitted" is a promise by the seller. Until the signed transfer expires (`MAX_TIMEOUT_SECONDS`, 120 s by default), the gateway holds a valid signature it could still settle. The buyer can confirm afterwards that it did not: its nonce and balance are unchanged (see the evidence files).

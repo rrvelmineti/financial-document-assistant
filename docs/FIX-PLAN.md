@@ -214,12 +214,12 @@ not draw on the balance. Needs a small escrow contract or an off-chain balance a
 
 ## Checklist
 
-- [ ] 1.1 No evidence on free outcomes (HTTP, MCP, A2A, receipt view, dashboard)
-- [ ] 1.2 Verifier unit + sign (+ line item), `quote-and-figure/4`, evaluation re-run
-- [ ] 1.3 `/try` pins `AGENT_TOKEN_ADDRESS`; impostor test
-- [ ] 2.1 Facilitator requires token
-- [ ] 2.2 TRUNCATE blocked
-- [ ] 2.3 Audit write before settlement (or honest best-effort)
-- [ ] 3.x Pitch narrowed, CIS-8 dropped, limitations updated
+- [x] 1.1 No evidence on free outcomes (HTTP, MCP, A2A, receipt view, dashboard)
+- [x] 1.2 Verifier unit + sign + direction + line item, `quote-and-figure/4`; recorded evaluation answers replayed (live Gemini re-run still to do)
+- [x] 1.3 `/try` pins `AGENT_TOKEN_ADDRESS`; impostor test
+- [x] 2.1 Facilitator requires token
+- [x] 2.2 TRUNCATE blocked
+- [x] 2.3 Audit: retries, `/health` counter, no settlement when the store is down (a middle path between (a) and (b))
+- [x] 3.x Pitch narrowed, CIS-8 dropped, limitations updated (slides PDF not regenerated)
 - [ ] 4 Video recorded and linked
 - [ ] 5.1–5.3 if time allows; 5.4–5.7 written into Path to mainnet

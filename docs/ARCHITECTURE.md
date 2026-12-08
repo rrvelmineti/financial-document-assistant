@@ -240,6 +240,15 @@ Items marked **confirmed** were reproduced on this branch with a scratch copy of
   - it gives short quotes an accurate reason.
 
   Numbers written as words are still not checked.
+- **Figure meaning (2026-12-08, `quote-and-figure/4`):** a figure found in a quote was enough, so a wrong scale
+  ("1,833 million" for "1,833 billion"), a wrong line item ("Total revenue was 1,833 billion" from a net-cost quote)
+  or a wrong direction ("a surplus of 1,833 billion") was charged. Strict mode now checks scale (word, abbreviation
+  or the page's "in thousands" header), sign (parentheses, minus), direction (what the line is; how it moved) and
+  line-item words per figure (`figure_context_problems` in `backend/app/answer.py`). The line-item check is word
+  overlap within a few words of the figure, so a paraphrase with no shared word is withheld and a wrong line with a
+  shared word is not caught.
+- **Free outcomes leaked the figure (2026-12-08):** a withheld answer's response still returned the checked quotes.
+  Free outcomes now return no answer text and no quotes, and their audit records keep only quote hashes.
 - **Gemini outages:** `gemini._post` retries once with backoff on 429, 5xx and timeouts. Each try gets 40 s,
   inside the gateway's 90 s engine timeout.
 
