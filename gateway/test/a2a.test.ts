@@ -43,7 +43,7 @@ const citation = { chunk_id: 7, document_id: 1, filename: "fdic.pdf", page: 12, 
 const verification = { verifier_version: "quote-and-figure/3", citations_checked: 1, citations_verified: 1, figures_checked: 1, figures_verified: 1 };
 const answers: Record<string, unknown> = {
   verified: { status: "answered", answer: "Net income was $3.3 billion.", citations: [citation], rejected_citations: [], model: "m", question_id: 1, verifier_version: "quote-and-figure/3", verification },
-  withheld: { status: "unverified", answer: null, citations: [], rejected_citations: ["x"], reason: "figures not in the cited quotes", model: "m" },
+  withheld: { status: "unverified", answer: null, citations: [{ ...citation, quote: "Net cost of operations 1,833 billion" }], rejected_citations: ["x"], reason: "figures not in the cited quotes", model: "m" },
   missing: { status: "not_found", answer: "Not found in these documents.", citations: [], model: "m" },
 };
 const engineCalls: string[] = [];
@@ -202,7 +202,8 @@ describe("pay on verify", () => {
       expect(facilitator.verified).toHaveLength(1);
       expect(facilitator.settled).toHaveLength(0);
       const data = done.artifacts[0].parts.find((p: any) => p.kind === "data").data;
-      expect(data).toMatchObject({ billable: false, charge: { amount: "0" } });
+      expect(data).toMatchObject({ billable: false, charge: { amount: "0" }, citations: [] });
+      expect(JSON.stringify(done)).not.toContain("1,833");
       expect((await lastRecord()).record).toMatchObject({ request: { transport: "a2a" }, payment: { settlement_status: "not_charged", transaction: null } });
     });
   }

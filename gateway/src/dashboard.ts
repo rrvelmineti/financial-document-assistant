@@ -216,6 +216,7 @@ export function renderDashboard(d: DashboardData): string {
 
   function evidence(r: AuditRecord["result"]): string {
     const cites = (r.citations ?? [])
+      .filter((c) => typeof c.quote === "string")
       .map((c) => {
         const url = officialSourceUrl(c.source_url);
         const where = `${String(c.title ?? c.filename ?? "document")}, p. ${String(c.page)}`;

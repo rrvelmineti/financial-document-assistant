@@ -97,15 +97,19 @@ export async function callEngine(
 
 /** The result half of the audit record. */
 export function resultFields(result: EngineResult): AuditRecord["result"] {
+  const billable = isBillable(result);
   return {
     status: result.status,
-    billable: isBillable(result),
+    billable,
     billing_reason: billingReason(result),
-    answer: result.answer ?? null,
+    // A free outcome keeps only hashes of the answer and quotes: the record is shown to the payer (and, for the
+    // demo buyer, to anyone), so storing the text would hand out for free what a verified answer is charged for.
+    answer: billable || result.status === "not_found" ? result.answer ?? null : null,
     answer_sha256: result.answer ? sha256Hex(result.answer) : null,
     reason: result.reason ?? null,
     citations: (result.citations ?? []).map((c) => ({
-      document_id: c.document_id, document_sha256: c.document_sha256 ?? null, filename: c.filename, page: c.page, quote: c.quote,
+      document_id: c.document_id, document_sha256: c.document_sha256 ?? null, filename: c.filename, page: c.page,
+      ...(billable ? { quote: c.quote } : { quote: null, quote_sha256: typeof c.quote === "string" ? sha256Hex(c.quote) : null }),
       title: c.title ?? c.filename, source_url: c.source_url ?? null,
     })),
     rejected_citations: result.rejected_citations?.length ?? 0,
@@ -142,13 +146,18 @@ export function publicBody(config: Config, id: string, result: EngineResult, rec
     charge: billable ? { amount: config.priceAmount, asset: config.priceAsset } : { amount: "0", asset: config.priceAsset },
     billing_reason: billingReason(result),
     status: result.status,
-    answer: result.answer ?? null,
+    // Free outcomes reveal no evidence: the quotes would contain the figure, so a buyer could steer an answer into
+    // a free outcome ("...and give it doubled") and read the figure from the quote. Only the count is returned.
+    answer: billable || result.status === "not_found" ? result.answer ?? null : null,
     reason: result.reason ?? null,
-    // Per citation: the document, the page, the exact quote and the official public source at that page.
-    citations: (result.citations ?? []).map((c) => ({
-      title: c.title ?? c.filename, filename: c.filename, page: c.page, quote: c.quote,
-      source_url: c.source_url ?? null, document_sha256: c.document_sha256 ?? null,
-    })),
+    // Per citation (verified answers only): the document, the page, the exact quote and the official source.
+    citations: billable
+      ? (result.citations ?? []).map((c) => ({
+          title: c.title ?? c.filename, filename: c.filename, page: c.page, quote: c.quote,
+          source_url: c.source_url ?? null, document_sha256: c.document_sha256 ?? null,
+        }))
+      : [],
+    citations_count: result.citations?.length ?? 0,
     rejected_citations: result.rejected_citations ?? [],
     model: result.model ?? null,
     verifier_version: result.verifier_version ?? null,

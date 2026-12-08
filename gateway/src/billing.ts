@@ -3,7 +3,8 @@
  *
  * The engine's statuses are answered | unverified (withheld) | not_found | no_ai | error.
  * Only `answered` is billable, and only when no citation was rejected: if the model made up even
- * one quote, the answer is still shown (its other evidence checked out) but it is not charged.
+ * one quote, the answer is not charged, and (like every free outcome) it is returned without its text or
+ * quotes, so a free outcome never carries the figure a verified answer is charged for (gateway/src/ask.ts).
  */
 export interface EngineResult {
   status: string;

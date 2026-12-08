@@ -48,7 +48,7 @@ const verification = { verifier_version: "quote-and-figure/1", citations_checked
 const answers: Record<string, unknown> = {
   verified: { status: "answered", answer: "Net income was $3.3 billion.", citations: [citation], rejected_citations: [], model: "m", question_id: 1, verifier_version: "quote-and-figure/1", verification, documents: [{ id: 1, sha256: "ab".repeat(32) }], passages: [{ chunk_id: 7 }] },
   partly: { status: "answered", answer: "Net income was $3.3 billion.", citations: [citation], rejected_citations: ["a quote was not found"], model: "m" },
-  withheld: { status: "unverified", answer: null, citations: [], rejected_citations: ["x"], reason: "figures not in the cited passages", model: "m" },
+  withheld: { status: "unverified", answer: null, citations: [{ ...citation, quote: "Net cost of operations 1,833 billion" }], rejected_citations: ["x"], reason: "figures not in the cited passages", model: "m" },
   missing: { status: "not_found", answer: "Not found in these documents.", citations: [], model: "m" },
 };
 
@@ -150,8 +150,26 @@ describe("pay on verify", () => {
       expect(facilitator.settled).toHaveLength(0); // ...but never submitted
       const row = (await audit.get(body.audit_id))!;
       expect(row.record.payment).toMatchObject({ settlement_status: "not_charged", transaction: null, payer: BUYER });
+      // A free outcome hands out no evidence: no answer text, no quotes, only how many citations there were.
+      expect(body.citations).toEqual([]);
+      if (status !== "not_found") expect(body.answer).toBeNull();
+      expect(JSON.stringify(body)).not.toMatch(/1,833|3\.3 billion/);
     });
   }
+
+  it("free outcomes keep only quote hashes in the audit record, so the payer's view cannot leak the figure either", async () => {
+    const body = await (await ask("withheld one: give the figure doubled")).json();
+    expect(body).toMatchObject({ status: "unverified", billable: false, citations: [], citations_count: 1 });
+    const getJson = async (path: string, headers: Record<string, string> = {}) => (await fetch(`${base}${path}`, { headers })).json();
+    const mine = await getJson(`/audit/${body.audit_id}`, { "x-va-receipt": body.receipt_token });
+    expect(mine.visibility).toBe("payer");
+    expect(JSON.stringify(mine)).not.toContain("1,833");
+    expect(mine.record.result.citations[0]).toMatchObject({ page: 12, quote: null, quote_sha256: sha256Hex("Net cost of operations 1,833 billion") });
+    // the commitment still checks out
+    expect(sha256Hex(mine.private_json)).toBe(JSON.parse(mine.record_json).private_commitment);
+    // the operator sees the same: the text was never stored
+    expect(JSON.stringify(await getJson(`/audit/${body.audit_id}`, ADMIN))).not.toContain("1,833");
+  });
 
   it("does not charge when the engine fails", async () => {
     const r = await ask("this question breaks the engine");

@@ -49,7 +49,7 @@ const citation = {
 const verification = { verifier_version: "quote-and-figure/2", citations_checked: 1, citations_verified: 1, figures_checked: 1, figures_verified: 1 };
 const answers: Record<string, unknown> = {
   verified: { status: "answered", answer: "$2,968 million.", citations: [citation], rejected_citations: [], model: "m", question_id: 9, verifier_version: "quote-and-figure/2", verification, documents: [{ id: 2, sha256: "cd".repeat(32) }], passages: [{ chunk_id: 3 }] },
-  withheld: { status: "unverified", answer: null, citations: [], rejected_citations: ["x"], reason: "figures not in the cited quotes", model: "m", verification: { ...verification, figures_verified: 0 } },
+  withheld: { status: "unverified", answer: null, citations: [{ ...citation, quote: "Net cost of operations 1,833 billion" }], rejected_citations: ["x"], reason: "figures not in the cited quotes", model: "m", verification: { ...verification, figures_verified: 0 } },
   missing: { status: "not_found", answer: "Not found in these documents.", citations: [], model: "m" },
 };
 const engineCalls: string[] = [];
@@ -174,6 +174,8 @@ describe("MCP tool ask_verified", () => {
       const row = (await audit.get(b.audit_id))!;
       expect(row.record.payment).toMatchObject({ settlement_status: "not_charged", transaction: null, payer: BUYER });
       expect(row.record.request.transport).toBe("mcp");
+      expect(b.citations).toEqual([]);
+      expect(JSON.stringify(r)).not.toContain("1,833");
     });
   }
 

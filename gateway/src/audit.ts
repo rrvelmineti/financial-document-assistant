@@ -41,7 +41,9 @@ export interface AuditCitation {
   document_sha256: unknown;
   filename: unknown;
   page: unknown;
+  /** null on free outcomes, which keep only `quote_sha256` (from 2026-12-08). */
   quote: unknown;
+  quote_sha256?: unknown;
   title?: unknown;
   source_url?: unknown;
 }
