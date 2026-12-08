@@ -911,6 +911,127 @@ class ErrorOutcomeTests(AppTestCase):
         self.assertEqual(r.status_code, 201)
         self.assertEqual(self.client.get("/api/usage").json()["awaiting_review"], 0)
 
+    def test_unusable_model_output_is_an_error_too(self):
+        self.client = TestClient(create_app(self.settings, raw_opener(candidate('{"found": true', finish="MAX_TOKENS"))))
+        self.upload()
+        r = self.client.post("/api/ask", json={"question": "What was net income?"}).json()
+        self.assertEqual((r["status"], r["reason"]), ("error", "Gemini's answer was incomplete or not valid JSON."))
+
+    def test_a_failed_question_embedding_is_a_502_and_is_not_logged(self):
+        self.client = TestClient(create_app(self.settings, scripted_opener()))
+        self.upload()
+        store = self.client.app.state.store
+        with mock.patch.object(store.embedder, "embed_query", side_effect=gemini.AIError("Gemini returned HTTP 503.")):
+            r = self.client.post("/api/ask", json={"question": "What was net income?"})
+        self.assertEqual((r.status_code, r.json()["detail"]), (502, "Gemini returned HTTP 503."))
+        self.assertEqual(store.usage_report()["questions"], 0)
+
+    def test_a_failed_document_embedding_is_a_502_and_stores_nothing(self):
+        self.client = TestClient(create_app(self.settings, scripted_opener()))
+        store = self.client.app.state.store
+        with mock.patch.object(store.embedder, "embed_documents", side_effect=gemini.AIError("Gemini returned HTTP 500.")):
+            r = self.upload()
+        self.assertEqual(r.status_code, 502)
+        self.assertEqual(r.json()["detail"], "The document could not be indexed: Gemini returned HTTP 500.")
+        self.assertEqual((store.list_documents(), store.stats()["passages_indexed"]), ([], 0))
+
+
+def raw_opener(*bodies):
+    """An opener returning each body (bytes, or a dict sent as JSON) as Gemini's raw response; records requests."""
+    queue, sent = list(bodies), []
+
+    class Response(io.BytesIO):
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *a):
+            return False
+
+    def opener(request, timeout):
+        sent.append((request.full_url, json.loads(request.data)))
+        body = queue.pop(0)
+        return Response(body if isinstance(body, bytes) else json.dumps(body).encode())
+    opener.sent = sent
+    return opener
+
+
+def candidate(text, finish="STOP", thought=None):
+    """A generateContent body; `thought` adds a thinking part before the answer."""
+    parts = ([{"text": thought, "thought": True}] if thought else []) + [{"text": text}]
+    return {"candidates": [{"finishReason": finish, "content": {"parts": parts}}]}
+
+
+class GeminiClientTests(unittest.TestCase):
+    """gemini.py error paths, with a fake opener (no network)."""
+
+    def generate(self, body):
+        return gemini.generate_json("prompt", "key", "model", raw_opener(body))
+
+    def test_a_good_answer_is_parsed(self):
+        self.assertEqual(self.generate(candidate('{"found": false}')), {"found": False})
+
+    def test_thought_parts_are_left_out(self):
+        self.assertEqual(self.generate(candidate('{"found": true}', thought="Let me think {")), {"found": True})
+
+    def test_unusable_answers_raise(self):
+        for body in (candidate('{"found": true', finish="MAX_TOKENS"),     # cut off
+                     candidate('{"found": true}', finish="SAFETY"),
+                     candidate("not json"),
+                     {"candidates": []}, {"promptFeedback": {"blockReason": "SAFETY"}},
+                     {"candidates": [{"finishReason": "STOP"}]}):
+            with self.subTest(body=body), self.assertRaisesRegex(gemini.AIError, "incomplete or not valid JSON"):
+                self.generate(body)
+
+    def test_an_unreadable_or_oversize_response_raises(self):
+        for body in (b"<html>Bad gateway</html>", b"x" * 5_000_001):
+            with self.subTest(size=len(body)), self.assertRaisesRegex(gemini.AIError, "answered unreadably"):
+                self.generate(body)
+
+    def test_an_http_error_names_the_status(self):
+        with self.assertRaisesRegex(gemini.AIError, r"HTTP 404\. Check the model ID"):
+            gemini.generate_json("p", "key", "model", scripted_opener(http_error(404)))
+
+    def test_a_bad_model_id_is_refused_before_any_request(self):
+        opener = raw_opener()
+        for model in ("", "models/../x", "a b"):
+            with self.subTest(model=model), self.assertRaisesRegex(gemini.AIError, "GEMINI_MODEL"):
+                gemini.generate_json("p", "key", model, opener)
+        self.assertEqual(opener.sent, [])
+
+    def test_embed_checks_the_shape_of_the_reply(self):
+        good = {"embeddings": [{"values": [0.1] * 4}, {"values": [0.2] * 4}]}
+        opener = raw_opener(good)
+        self.assertEqual(len(gemini.embed(["a", "b"], "key", "m", "RETRIEVAL_DOCUMENT", opener, dimensions=4)), 2)
+        url, body = opener.sent[0]
+        self.assertTrue(url.endswith("/m:batchEmbedContents"))
+        self.assertEqual({r["taskType"] for r in body["requests"]}, {"RETRIEVAL_DOCUMENT"})
+        for bad, message in [({"embeddings": [{"values": [0.1] * 4}]}, "wrong number or size"),
+                             ({"embeddings": [{"values": [0.1] * 3}] * 2}, "wrong number or size"),
+                             ({"embedding": []}, "unexpected format"), ({"embeddings": [{}] * 2}, "unexpected format")]:
+            with self.subTest(bad=bad), self.assertRaisesRegex(gemini.AIError, message):
+                gemini.embed(["a", "b"], "key", "m", "RETRIEVAL_DOCUMENT", raw_opener(bad), dimensions=4)
+
+    def test_the_gemini_embedder_batches_and_normalises(self):
+        from app.embeddings import GeminiEmbedder
+        replies = [{"embeddings": [{"values": [3.0, 4.0] + [0.0] * 766}] * n} for n in (100, 100, 50)]
+        replies[2]["embeddings"] = [{"values": [0.0] * 768}] + replies[2]["embeddings"][1:]     # a zero vector
+        opener = raw_opener(*replies)
+        vectors = GeminiEmbedder("key", "m", opener).embed_documents([f"t{i}" for i in range(250)])
+        self.assertEqual([len(body["requests"]) for _, body in opener.sent], [100, 100, 50])
+        self.assertEqual(vectors.shape, (250, 768))
+        self.assertAlmostEqual(float(vectors[0][0]), 0.6, places=5)
+        self.assertAlmostEqual(float((vectors[1] ** 2).sum()), 1.0, places=5)
+        self.assertEqual(float(abs(vectors[200]).sum()), 0.0)                   # left as zero, not NaN
+        query = raw_opener({"embeddings": [{"values": [0.0, 2.0] + [0.0] * 766}]})
+        self.assertEqual(float(GeminiEmbedder("key", "m", query).embed_query("q")[1]), 1.0)
+        self.assertEqual(query.sent[0][1]["requests"][0]["taskType"], "RETRIEVAL_QUERY")
+
+    def test_the_gemini_embedder_needs_a_key(self):
+        from app.embeddings import make_embedder
+        settings = load_settings({"EMBEDDER": "gemini"})
+        with self.assertRaisesRegex(gemini.AIError, "needs GEMINI_API_KEY"):
+            make_embedder(settings)
+
 
 class RenamedEmbedder(HashingEmbedder):
     """Same vectors as the hashing embedder under another name, as if the document came from another embedder."""
