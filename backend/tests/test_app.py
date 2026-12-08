@@ -931,6 +931,64 @@ class ConcurrencyTests(AppTestCase):
         self.assertEqual(store.index.searches, [True, True])
 
 
+class MigrationTests(AppTestCase):
+    """Known issue 10: a database created before a column was added (chunks.context) failed at runtime."""
+
+    def create_old_database(self):
+        """The schema before chunks.context existed, with one document and one passage in it."""
+        from sqlalchemy import Column, DateTime, ForeignKey, Integer, LargeBinary, MetaData, String, Table, Text
+        from app.store import now
+        old = MetaData()
+        docs = Table("documents", old,
+                     Column("id", Integer, primary_key=True, autoincrement=True),
+                     Column("filename", String(255), nullable=False),
+                     Column("sha256", String(64), nullable=False, unique=True),
+                     Column("size_bytes", Integer, nullable=False), Column("pages", Integer, nullable=False),
+                     Column("chunks", Integer, nullable=False), Column("embedder", String(100), nullable=False),
+                     Column("uploaded_at", DateTime(timezone=True), nullable=False))
+        passages = Table("chunks", old,
+                         Column("id", Integer, primary_key=True, autoincrement=True),
+                         Column("document_id", Integer, ForeignKey("documents.id", ondelete="CASCADE"), nullable=False),
+                         Column("page", Integer, nullable=False), Column("ordinal", Integer, nullable=False),
+                         Column("text", Text, nullable=False), Column("embedding", LargeBinary, nullable=False))
+        self.settings.data_dir.mkdir(parents=True, exist_ok=True)
+        engine = create_engine(self.settings.database_url)
+        old.create_all(engine)
+        text_ = "Net income: 3,260"
+        with engine.begin() as conn:
+            conn.execute(docs.insert().values(id=1, filename="old.txt", sha256="0" * 64, size_bytes=17, pages=1,
+                                              chunks=1, embedder=HashingEmbedder.name, uploaded_at=now()))
+            conn.execute(passages.insert().values(id=1, document_id=1, page=1, ordinal=0, text=text_,
+                                                  embedding=HashingEmbedder().embed_documents([text_])[0].tobytes()))
+        engine.dispose()
+
+    def test_an_older_database_gains_the_missing_columns_at_start_up(self):
+        self.create_old_database()
+        store = Store(self.settings, HashingEmbedder())
+        self.addCleanup(store.engine.dispose)
+        hits = store.search("What was net income?", 5)
+        self.assertEqual([(h["text"], h["context"]) for h in hits], [("Net income: 3,260", "")])
+        self.assertEqual(store.page_text(1, 1), "Net income: 3,260")
+        doc, created = store.add_document("new.txt", b"Statement of Income\n(in thousands)\nInterest income: 21,870")
+        self.assertTrue(created)
+
+    def test_the_migration_is_idempotent(self):
+        from app.store import add_missing_columns
+        self.create_old_database()
+        first = Store(self.settings, HashingEmbedder())
+        self.addCleanup(first.engine.dispose)
+        self.assertEqual(add_missing_columns(first.engine), [])
+        second = Store(self.settings, HashingEmbedder())          # a restart on the migrated database
+        self.addCleanup(second.engine.dispose)
+        self.assertEqual(second.stats()["passages_indexed"], 1)
+
+    def test_a_current_database_needs_nothing(self):
+        store = Store(self.settings, HashingEmbedder())
+        self.addCleanup(store.engine.dispose)
+        from app.store import add_missing_columns
+        self.assertEqual(add_missing_columns(store.engine), [])
+
+
 class SpaRoutingTests(AppTestCase):
     """With the web page built, an unknown /api/* path is a JSON 404, not the page."""
 

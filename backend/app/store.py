@@ -8,7 +8,7 @@ from datetime import datetime, timezone
 import faiss
 import numpy as np
 from sqlalchemy import (JSON, Column, DateTime, ForeignKey, Integer, LargeBinary, MetaData, String, Table, Text,
-                        bindparam, create_engine, delete, event, func, insert, select, update)
+                        bindparam, create_engine, delete, event, func, insert, inspect, literal, select, update)
 from sqlalchemy.exc import IntegrityError
 
 from .documents import chunk_pages, read_pages
@@ -74,6 +74,41 @@ def now():
     return datetime.now(timezone.utc)
 
 
+def add_missing_columns(engine):
+    """A minimal, idempotent migration run at every start: add the columns defined here that an older database
+    lacks (for example chunks.context). create_all creates missing tables but never alters existing ones.
+
+    A NOT NULL column is added with its scalar default as the server default, which fills the existing rows.
+    Columns are only ever added; nothing is renamed or dropped. Returns the "table.column" names added.
+    """
+    inspector = inspect(engine)
+    quote = engine.dialect.identifier_preparer.quote
+    statements, added = [], []
+    for table in metadata.sorted_tables:
+        if not inspector.has_table(table.name):
+            continue
+        present = {c["name"] for c in inspector.get_columns(table.name)}
+        for column in table.columns:
+            if column.name in present:
+                continue
+            ddl = f"ALTER TABLE {quote(table.name)} ADD COLUMN {quote(column.name)} {column.type.compile(engine.dialect)}"
+            if not column.nullable:
+                if column.default is None or not column.default.is_scalar:
+                    raise RuntimeError(f"Cannot add {table.name}.{column.name} to an existing database: "
+                                       "a NOT NULL column needs a scalar default.")
+                value = literal(column.default.arg, column.type).compile(
+                    dialect=engine.dialect, compile_kwargs={"literal_binds": True})
+                ddl += f" DEFAULT {value} NOT NULL"
+            statements.append(ddl)
+            added.append(f"{table.name}.{column.name}")
+    if statements:
+        with engine.begin() as conn:
+            for ddl in statements:
+                conn.exec_driver_sql(ddl)
+        log.info("database migrated: added %s", ", ".join(added))
+    return added
+
+
 class Store:
     def __init__(self, settings, embedder):
         self.settings, self.embedder = settings, embedder
@@ -82,6 +117,7 @@ class Store:
         if self.engine.dialect.name == "sqlite":
             event.listen(self.engine, "connect", lambda conn, _: conn.execute("PRAGMA foreign_keys = ON"))
         metadata.create_all(self.engine)
+        add_missing_columns(self.engine)
         self.lock = threading.Lock()
         self.index = faiss.IndexIDMap(faiss.IndexFlatIP(embedder.dim))
         self.reembed_stale()
