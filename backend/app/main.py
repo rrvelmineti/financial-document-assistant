@@ -17,13 +17,15 @@ from .config import ROOT, load_settings
 from .documents import DocumentError
 from .embeddings import make_embedder
 from .sources import source_for
-from .store import REVIEW_DECISIONS, Store
+from .store import REVIEW_DECISIONS, NotReviewable, Store
 
 FRONTEND = ROOT / "frontend" / "dist"
 
 
 class Ask(BaseModel):
     question: str = Field(min_length=3, max_length=1000)
+    # None (or omitted): search every document. A list: only those documents; an empty list selects none,
+    # and the answer is not_found ("No documents were selected.") without asking Gemini.
     document_ids: list[int] | None = None
     # Demo only: alter one figure in the model's answer before verification (needs DEMO_FAULT_INJECTION=1).
     fault_injection: bool = False
@@ -58,7 +60,8 @@ def create_app(settings=None, opener=None):
 
     @app.get("/api/health")
     def health():
-        return {"ok": True, "ai_enabled": settings.ai_enabled, **store.stats()}
+        return {"ok": True, "ai_enabled": settings.ai_enabled, **store.stats(),
+                "max_upload_mb": settings.max_upload_mb, "max_pages": settings.max_pages, "top_k": settings.top_k}
 
     @app.get("/api/documents")
     def list_documents():
@@ -108,13 +111,15 @@ def create_app(settings=None, opener=None):
 
     @app.get("/api/review-queue")
     def review_queue(limit: int = 50):
-        """Withheld and not-found answers that a person has not reviewed yet."""
+        """Withheld, not-found and error outcomes that a person has not reviewed yet."""
         return [public(q) for q in store.review_queue(max(1, min(limit, 500)))]
 
     @app.post("/api/reviews/{question_id}", status_code=201)
     def review(question_id: int, body: Review):
         try:
             saved = store.record_review(question_id, body.decision, body.reviewer, body.note)
+        except NotReviewable as exc:
+            raise HTTPException(409, str(exc)) from None
         except ValueError as exc:
             raise HTTPException(422, str(exc)) from None
         if saved is None:

@@ -61,4 +61,8 @@ export interface Health {
   questions_logged: number;
   embedder: string;
   database: string;
+  /** The server's upload limit; older servers do not send it. */
+  max_upload_mb?: number;
+  max_pages?: number;
+  top_k?: number;
 }

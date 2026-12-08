@@ -36,6 +36,29 @@ def database_url(url):
     return url
 
 
+# Limits that can be set from the environment: name -> (Settings field, lowest, highest allowed).
+LIMITS = {"MAX_UPLOAD_MB": ("max_upload_mb", 1, 500),
+          "MAX_PAGES": ("max_pages", 1, 10_000),
+          "TOP_K": ("top_k", 1, 50)}
+
+
+def _limits(env):
+    """{Settings field: whole number} for each limit set in env; a missing or blank one keeps its default."""
+    out = {}
+    for name, (field, low, high) in LIMITS.items():
+        raw = env.get(name, "").strip()
+        if not raw:
+            continue
+        try:
+            value = int(raw)
+        except ValueError:
+            raise ValueError(f"{name} must be a whole number from {low} to {high}.") from None
+        if not low <= value <= high:
+            raise ValueError(f"{name} must be a whole number from {low} to {high}.")
+        out[field] = value
+    return out
+
+
 def load_settings(env=None):
     env = os.environ if env is None else env
     data_dir = Path(env.get("DATA_DIR") or ROOT / "data")
@@ -57,4 +80,5 @@ def load_settings(env=None):
         release=(env.get("RELEASE") or env.get("RENDER_GIT_COMMIT") or "").strip()[:40],
         strict_verify=verify_mode == "strict",
         demo_fault_injection=env.get("DEMO_FAULT_INJECTION", "").strip() == "1",
+        **_limits(env),
     )

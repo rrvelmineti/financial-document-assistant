@@ -2,10 +2,13 @@
 
     python evaluation/run_eval.py --answers      # first, needs a Gemini key
     python evaluation/go_live.py                 # reads evaluation/results/answers-gemini.json
-    python evaluation/go_live.py --results evaluation/results/retrieval-hashing.json
+    python evaluation/go_live.py --results evaluation/results/answers-hashing.json
 
 Writes evaluation/results/go-live.md and exits with 0 for GO, 1 for NO-GO and 2 when the evaluation
 needed for a decision has not been run yet. The decision is GO only when every blocking check passes.
+
+If the results file does not exist, the gate refuses to run: it prints an error, exits with 2 and writes
+nothing, so it never replaces a recorded decision (such as the committed NO-GO) with NOT READY.
 """
 import argparse
 import json
@@ -74,8 +77,13 @@ def main(argv=None):
     parser.add_argument("--criteria", type=Path, default=CRITERIA)
     parser.add_argument("--out", type=Path, default=RESULTS / "go-live.md")
     args = parser.parse_args(argv)
+    if not args.results.is_file():
+        print(f"error: no evaluation results at {args.results}. Run `python evaluation/run_eval.py --answers` "
+              f"first, or pass --results with an existing run (for example "
+              f"evaluation/results/answers-hashing.json). Nothing was written.", file=sys.stderr)
+        return 2
     criteria = json.loads(args.criteria.read_text())["checks"]
-    summary = json.loads(args.results.read_text())["summary"] if args.results.exists() else {}
+    summary = json.loads(args.results.read_text())["summary"]
     checks = [check(summary, c) for c in criteria]
     decision = decide(checks)
     try:

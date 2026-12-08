@@ -5,6 +5,7 @@ import json
 import os
 import socket
 import tempfile
+import threading
 import unittest
 import urllib.error
 from dataclasses import replace
@@ -24,6 +25,21 @@ from app.embeddings import HashingEmbedder
 from app.main import create_app
 from app.store import Store
 from tests.fixtures import report_pdf, fake_gemini
+
+class RecordingEmbedder(HashingEmbedder):
+    """The hashing embedder, recording every text it is given."""
+
+    def __init__(self):
+        self.documents, self.queries = [], []
+
+    def embed_documents(self, texts):
+        self.documents.append(list(texts))
+        return super().embed_documents(texts)
+
+    def embed_query(self, text):
+        self.queries.append(text)
+        return super().embed_query(text)
+
 
 NET_INCOME = {"found": True, "answer": "Net income was 3,260 thousand dollars.",
               "citations": [{"passage": "P1", "quote": "Net income: 3,260"}]}
@@ -117,13 +133,70 @@ class DocumentTests(AppTestCase):
         chunks = chunk_pages([Page(3, text)])
         self.assertGreater(len(chunks), 1)
         self.assertTrue(all(c.context for c in chunks))
-        self.assertNotIn("Page context", chunks[1].text)           # kept out of the searchable text
         prompt = build_prompt("q", [{"filename": "f.pdf", "page": 3, "text": chunks[1].text, "context": chunks[1].context}])
         self.assertIn("[Stated elsewhere on this page: (Dollars in Thousands); columns: 2024 2023]", prompt)
+
+    def test_the_page_context_is_kept_out_of_the_embedded_text(self):
+        """Known issue 11: the old check looked for a string the code no longer produces. This one checks what
+        the embedder actually receives: each passage's own text, never the context added for the model."""
+        page = ("Statement of Income\n(Dollars in Thousands)\n"
+                + "\n".join(f"Line item {i}: {i * 1000:,} {i * 900:,}" for i in range(80)) + "\n2024 2023")
+        embedder = RecordingEmbedder()
+        store = Store(self.settings, embedder)
+        self.addCleanup(store.engine.dispose)
+        store.add_document("income.txt", page.encode())
+        with store.engine.connect() as conn:
+            stored = conn.execute(text("SELECT text, context FROM chunks ORDER BY ordinal")).all()
+        self.assertEqual(embedder.documents, [[row.text for row in stored]])
+        middle = [row for row in stored if row.context == "(Dollars in Thousands); columns: 2024 2023"]
+        self.assertTrue(middle)                                    # passages that carry context not in their text
+        for embedded in embedder.documents[0]:
+            self.assertNotIn("columns:", embedded)
+        for row in middle:
+            self.assertNotIn("Dollars in Thousands", row.text)
+        store.search("What was line item 40?", 3)
+        self.assertEqual(embedder.queries, ["What was line item 40?"])
 
     def test_pdf_page_limit(self):
         with self.assertRaises(DocumentError):
             read_pages("a.pdf", report_pdf(), max_pages=2)
+
+    def test_password_protected_and_textless_pdfs_are_rejected(self):
+        from fpdf import FPDF
+        from pypdf import PdfReader, PdfWriter
+        writer = PdfWriter(clone_from=PdfReader(io.BytesIO(report_pdf())))
+        writer.encrypt("secret", algorithm="RC4-128")
+        locked = io.BytesIO()
+        writer.write(locked)
+        blank = FPDF()
+        blank.add_page()                                         # a page with no text layer, as from a scanner
+        self.client_with()
+        for name, data, message in [("locked.pdf", locked.getvalue(), "Password-protected PDFs are not supported."),
+                                    ("scan.pdf", bytes(blank.output()), "Scanned PDFs need OCR")]:
+            with self.subTest(name=name):
+                r = self.upload(data, name)
+                self.assertEqual(r.status_code, 400)
+                self.assertIn(message, r.json()["detail"])
+
+    def test_text_and_markdown_uploads(self):
+        self.client_with()
+        for name in ("notes.txt", "notes.md"):
+            with self.subTest(name=name):
+                r = self.upload(f"# {name}\nNet income: 3,260".encode(), name)
+                self.assertEqual(r.status_code, 201)
+                self.assertEqual((r.json()["document"]["pages"], r.json()["document"]["chunks"]), (1, 1))
+
+    def test_a_duplicate_stored_by_another_embedder_is_reindexed(self):
+        self.client_with()
+        store = self.client.app.state.store
+        first = self.upload().json()["document"]
+        with store.engine.begin() as conn:      # as if stored by another embedder and not re-embedded at start-up
+            conn.execute(text("UPDATE documents SET embedder = 'previous-embedder'"))
+        again = self.upload(name="again.pdf").json()
+        self.assertTrue(again["created"])
+        self.assertEqual(again["document"]["embedder"], HashingEmbedder.name)
+        self.assertEqual([d["id"] for d in store.list_documents()], [again["document"]["id"]])
+        self.assertEqual(store.stats()["passages_indexed"], first["chunks"])     # old vectors removed, new ones added
 
 
 class RetrievalTests(AppTestCase):
@@ -139,6 +212,57 @@ class RetrievalTests(AppTestCase):
         e = HashingEmbedder()
         v = e.embed_documents(["Net income: 3,260", "Total assets"])
         self.assertAlmostEqual(float((v[0] ** 2).sum()), 1.0, places=5)
+
+
+def many_passages(n=120):
+    """A text file of about n passages that all match questions about net income."""
+    return "\n".join(f"Net income for branch {i} was {i * 7:,} thousand dollars this year." for i in range(n * 16)).encode()
+
+
+class DocumentFilterTests(AppTestCase):
+    """US-2: "I can leave documents out of the search"."""
+
+    def setUp(self):
+        super().setUp()
+        self.client_with({"found": False, "answer": "", "citations": []})
+        self.store = self.client.app.state.store
+        self.report = self.upload().json()["document"]["id"]
+        self.other = self.upload(many_passages(), "branches.txt").json()["document"]["id"]
+
+    def test_only_the_selected_documents_are_searched(self):
+        for ids in ([self.report], [self.other]):
+            hits = self.store.search("What was net income?", 10, ids)
+            self.assertTrue(hits)
+            self.assertEqual({h["document_id"] for h in hits}, set(ids))
+        both = self.store.search("What was net income?", 1000, [self.report, self.other])
+        self.assertEqual({h["document_id"] for h in both}, {self.report, self.other})
+        self.assertEqual(len(both), self.store.stats()["passages_indexed"])
+
+    def test_a_selected_document_whose_passages_rank_low_is_still_searched(self):
+        """Known issue 7: the filter was applied to the top k*8 = 80 hits only. The other document has more than 80
+        passages that match better, so the selected report's passages were never seen and nothing came back."""
+        self.assertGreater(self.store.get_document(self.other)["chunks"], 80)
+        ranked = self.store.search("net income for branch thousand dollars", 100)
+        self.assertTrue(all(h["document_id"] == self.other for h in ranked[:80]))
+        hits = self.store.search("net income for branch thousand dollars", 10, [self.report])
+        self.assertEqual(len(hits), min(10, self.store.get_document(self.report)["chunks"]))
+        self.assertEqual({h["document_id"] for h in hits}, {self.report})
+
+    def test_through_the_api(self):
+        r = self.client.post("/api/ask", json={"question": "net income for branch", "document_ids": [self.report]}).json()
+        self.assertTrue(r["passages"])
+        self.assertEqual({p["filename"] for p in r["passages"]}, {"harbor.pdf"})
+
+    def test_an_empty_list_selects_no_documents(self):
+        self.assertEqual(self.store.search("What was net income?", 10, []), [])
+        r = self.client.post("/api/ask", json={"question": "What was net income?", "document_ids": []}).json()
+        self.assertEqual((r["status"], r["passages"], r["reason"]), ("not_found", [], "No documents were selected."))
+        self.assertEqual(self.opener.sent, [])                     # Gemini was not asked
+
+    def test_unknown_document_ids_find_nothing_and_say_so(self):
+        r = self.client.post("/api/ask", json={"question": "What was net income?", "document_ids": [999]}).json()
+        self.assertEqual((r["status"], r["passages"]), ("not_found", []))
+        self.assertEqual(r["reason"], "The selected documents have no searchable passages.")
 
 
 class AnswerTests(AppTestCase):
@@ -415,6 +539,31 @@ class ReviewAndUsageTests(AppTestCase):
         self.assertEqual(self.client.post("/api/reviews/999", json={"decision": "other", "reviewer": "a"}).status_code, 404)
         self.assertEqual(self.client.post(f"/api/reviews/{qid}", json={"decision": "other", "reviewer": ""}).status_code, 422)
 
+    def test_an_answered_question_cannot_be_reviewed_and_the_count_stays_right(self):
+        """Known issue 2: a review of an answered question was accepted and made awaiting_review -1."""
+        queued = {q["id"] for q in self.client.get("/api/review-queue").json()}
+        answered = next(i for i in (1, 2, 3) if i not in queued)
+        r = self.client.post(f"/api/reviews/{answered}", json={"decision": "other", "reviewer": "a"})
+        self.assertEqual(r.status_code, 409)
+        self.assertIn("'answered'", r.json()["detail"])
+        u = self.client.get("/api/usage").json()
+        self.assertEqual((u["needs_review"], u["reviewed"], u["awaiting_review"]), (2, 0, 2))
+
+    def test_reviews_of_other_outcomes_already_in_the_database_are_not_counted(self):
+        from app.store import reviews, now
+        from sqlalchemy import insert
+        store = self.client.app.state.store
+        queued = {q["id"] for q in self.client.get("/api/review-queue").json()}
+        answered = next(i for i in (1, 2, 3) if i not in queued)
+        with store.engine.begin() as conn:      # written before reviews of answered questions were refused
+            conn.execute(insert(reviews).values(question_id=answered, decision="other", reviewer="a", reviewed_at=now()))
+        u = self.client.get("/api/usage").json()
+        self.assertEqual((u["reviewed"], u["awaiting_review"], u["review_decisions"]), (0, 2, {}))
+        for qid in queued:
+            self.client.post(f"/api/reviews/{qid}", json={"decision": "confirmed_gap", "reviewer": "a"})
+        u = self.client.get("/api/usage").json()
+        self.assertEqual((u["reviewed"], u["awaiting_review"]), (2, 0))
+
     def test_usage_report_shows_adoption_and_quality(self):
         u = self.client.get("/api/usage").json()
         self.assertEqual(u["questions"], 3)
@@ -510,6 +659,67 @@ class StrictVerifierTests(unittest.TestCase):
         self.assertFalse(load_settings({"VERIFY_MODE": "lenient"}).strict_verify)
         with self.assertRaises(ValueError):
             load_settings({"VERIFY_MODE": "loose"})
+
+
+class LimitTests(AppTestCase):
+    """Known issue 12: upload limit, page limit and top_k can be set from the environment, and the web page
+    reads the upload limit from /api/health instead of hard-coding it."""
+
+    def with_env(self, **env):
+        self.settings = load_settings({"DATA_DIR": self.settings.data_dir.as_posix(), "GEMINI_API_KEY": "k",
+                                       "GEMINI_MODEL": "m", "EMBEDDER": "hashing",
+                                       "DATABASE_URL": self.settings.database_url, **env})
+        return self.client_with(*[{"found": False, "answer": "", "citations": []}] * 3)
+
+    def test_defaults(self):
+        s = load_settings({})
+        self.assertEqual((s.max_upload_mb, s.max_pages, s.top_k), (25, 600, 10))
+        s = load_settings({"MAX_UPLOAD_MB": " ", "TOP_K": ""})
+        self.assertEqual((s.max_upload_mb, s.top_k), (25, 10))
+
+    def test_limits_are_read_and_validated(self):
+        s = load_settings({"MAX_UPLOAD_MB": "5", "MAX_PAGES": "40", "TOP_K": " 4 "})
+        self.assertEqual((s.max_upload_mb, s.max_pages, s.top_k), (5, 40, 4))
+        for name, bad in [("MAX_UPLOAD_MB", "0"), ("MAX_UPLOAD_MB", "2.5"), ("MAX_PAGES", "-1"),
+                          ("MAX_PAGES", "lots"), ("TOP_K", "51"), ("TOP_K", "0")]:
+            with self.subTest(name=name, value=bad), self.assertRaisesRegex(ValueError, name):
+                load_settings({name: bad})
+
+    def test_health_reports_the_limits(self):
+        h = self.with_env(MAX_UPLOAD_MB="3", MAX_PAGES="7", TOP_K="2").get("/api/health").json()
+        self.assertEqual((h["max_upload_mb"], h["max_pages"], h["top_k"]), (3, 7, 2))
+
+    def test_the_upload_limit_is_enforced_with_a_413(self):
+        self.with_env(MAX_UPLOAD_MB="1")
+        r = self.upload(b"x" * (1024 * 1024 + 1), "big.txt")
+        self.assertEqual(r.status_code, 413)
+        self.assertEqual(r.json()["detail"], "Files must be 1 MB or smaller.")
+        self.assertEqual(self.upload(b"Net income: 3,260", "small.txt").status_code, 201)
+
+    def test_the_page_limit_applies_to_uploads(self):
+        self.with_env(MAX_PAGES="2")
+        r = self.upload()
+        self.assertEqual(r.status_code, 400)
+        self.assertIn("The PDF has 3 pages; the limit is 2.", r.json()["detail"])
+
+    def test_top_k_sets_how_many_passages_are_retrieved(self):
+        self.with_env(TOP_K="2")
+        self.upload()
+        r = self.client.post("/api/ask", json={"question": "What was net income?"}).json()
+        self.assertEqual(len(r["passages"]), 2)
+
+
+class MedianLatencyTests(AppTestCase):
+    def test_median_latency_is_the_true_median(self):
+        """Known issue 12: an even count gave the upper middle value."""
+        self.client_with()
+        store = self.client.app.state.store
+        result = {"status": "not_found", "citations": []}
+        for ms in (10, 20, 30, 41):
+            store.log_question("q?", result, ms)
+        self.assertEqual(store.usage_report()["median_latency_ms"], 25)
+        store.log_question("q?", result, 50)
+        self.assertEqual(store.usage_report()["median_latency_ms"], 30)
 
 
 # Audit #14 (6 Dec): the FDIC Statement of Income. The day "31" is in the page header, not in the quoted row.
@@ -705,6 +915,161 @@ class GeminiRetryTests(unittest.TestCase):
         self.assertEqual(r["status"], "answered")
 
 
+class ErrorOutcomeTests(AppTestCase):
+    """When Gemini fails, the question gets the `error` status, is logged, and reaches a reviewer."""
+
+    def setUp(self):
+        super().setUp()
+        patcher = mock.patch.object(gemini, "sleep")
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
+    def ask_with(self, *steps, question="What was net income?"):
+        self.client = TestClient(create_app(self.settings, scripted_opener(*steps)))
+        self.upload()
+        return self.client.post("/api/ask", json={"question": question})
+
+    def test_an_error_is_returned_with_its_reason_and_the_passages(self):
+        r = self.ask_with(http_error(403))
+        self.assertEqual(r.status_code, 200)
+        body = r.json()
+        self.assertEqual((body["status"], body["answer"], body["citations"]), ("error", None, []))
+        self.assertIn("HTTP 403", body["reason"])
+        self.assertTrue(body["passages"])
+
+    def test_errors_wait_for_review_and_are_counted_in_the_usage_report(self):
+        """Known issue 8: error outcomes were logged but not in the review queue or the usage report."""
+        self.ask_with(http_error(503), http_error(503))
+        queue = self.client.get("/api/review-queue").json()
+        self.assertEqual([q["status"] for q in queue], ["error"])
+        u = self.client.get("/api/usage").json()
+        self.assertEqual((u["errors"], u["error_share"], u["needs_review"], u["awaiting_review"]), (1, 1.0, 1, 1))
+        r = self.client.post(f"/api/reviews/{queue[0]['id']}", json={"decision": "other", "reviewer": "a"})
+        self.assertEqual(r.status_code, 201)
+        self.assertEqual(self.client.get("/api/usage").json()["awaiting_review"], 0)
+
+    def test_unusable_model_output_is_an_error_too(self):
+        self.client = TestClient(create_app(self.settings, raw_opener(candidate('{"found": true', finish="MAX_TOKENS"))))
+        self.upload()
+        r = self.client.post("/api/ask", json={"question": "What was net income?"}).json()
+        self.assertEqual((r["status"], r["reason"]), ("error", "Gemini's answer was incomplete or not valid JSON."))
+
+    def test_a_failed_question_embedding_is_a_502_and_is_not_logged(self):
+        self.client = TestClient(create_app(self.settings, scripted_opener()))
+        self.upload()
+        store = self.client.app.state.store
+        with mock.patch.object(store.embedder, "embed_query", side_effect=gemini.AIError("Gemini returned HTTP 503.")):
+            r = self.client.post("/api/ask", json={"question": "What was net income?"})
+        self.assertEqual((r.status_code, r.json()["detail"]), (502, "Gemini returned HTTP 503."))
+        self.assertEqual(store.usage_report()["questions"], 0)
+
+    def test_a_failed_document_embedding_is_a_502_and_stores_nothing(self):
+        self.client = TestClient(create_app(self.settings, scripted_opener()))
+        store = self.client.app.state.store
+        with mock.patch.object(store.embedder, "embed_documents", side_effect=gemini.AIError("Gemini returned HTTP 500.")):
+            r = self.upload()
+        self.assertEqual(r.status_code, 502)
+        self.assertEqual(r.json()["detail"], "The document could not be indexed: Gemini returned HTTP 500.")
+        self.assertEqual((store.list_documents(), store.stats()["passages_indexed"]), ([], 0))
+
+
+def raw_opener(*bodies):
+    """An opener returning each body (bytes, or a dict sent as JSON) as Gemini's raw response; records requests."""
+    queue, sent = list(bodies), []
+
+    class Response(io.BytesIO):
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *a):
+            return False
+
+    def opener(request, timeout):
+        sent.append((request.full_url, json.loads(request.data)))
+        body = queue.pop(0)
+        return Response(body if isinstance(body, bytes) else json.dumps(body).encode())
+    opener.sent = sent
+    return opener
+
+
+def candidate(text, finish="STOP", thought=None):
+    """A generateContent body; `thought` adds a thinking part before the answer."""
+    parts = ([{"text": thought, "thought": True}] if thought else []) + [{"text": text}]
+    return {"candidates": [{"finishReason": finish, "content": {"parts": parts}}]}
+
+
+class GeminiClientTests(unittest.TestCase):
+    """gemini.py error paths, with a fake opener (no network)."""
+
+    def generate(self, body):
+        return gemini.generate_json("prompt", "key", "model", raw_opener(body))
+
+    def test_a_good_answer_is_parsed(self):
+        self.assertEqual(self.generate(candidate('{"found": false}')), {"found": False})
+
+    def test_thought_parts_are_left_out(self):
+        self.assertEqual(self.generate(candidate('{"found": true}', thought="Let me think {")), {"found": True})
+
+    def test_unusable_answers_raise(self):
+        for body in (candidate('{"found": true', finish="MAX_TOKENS"),     # cut off
+                     candidate('{"found": true}', finish="SAFETY"),
+                     candidate("not json"),
+                     {"candidates": []}, {"promptFeedback": {"blockReason": "SAFETY"}},
+                     {"candidates": [{"finishReason": "STOP"}]}):
+            with self.subTest(body=body), self.assertRaisesRegex(gemini.AIError, "incomplete or not valid JSON"):
+                self.generate(body)
+
+    def test_an_unreadable_or_oversize_response_raises(self):
+        for body in (b"<html>Bad gateway</html>", b"x" * 5_000_001):
+            with self.subTest(size=len(body)), self.assertRaisesRegex(gemini.AIError, "answered unreadably"):
+                self.generate(body)
+
+    def test_an_http_error_names_the_status(self):
+        with self.assertRaisesRegex(gemini.AIError, r"HTTP 404\. Check the model ID"):
+            gemini.generate_json("p", "key", "model", scripted_opener(http_error(404)))
+
+    def test_a_bad_model_id_is_refused_before_any_request(self):
+        opener = raw_opener()
+        for model in ("", "models/../x", "a b"):
+            with self.subTest(model=model), self.assertRaisesRegex(gemini.AIError, "GEMINI_MODEL"):
+                gemini.generate_json("p", "key", model, opener)
+        self.assertEqual(opener.sent, [])
+
+    def test_embed_checks_the_shape_of_the_reply(self):
+        good = {"embeddings": [{"values": [0.1] * 4}, {"values": [0.2] * 4}]}
+        opener = raw_opener(good)
+        self.assertEqual(len(gemini.embed(["a", "b"], "key", "m", "RETRIEVAL_DOCUMENT", opener, dimensions=4)), 2)
+        url, body = opener.sent[0]
+        self.assertTrue(url.endswith("/m:batchEmbedContents"))
+        self.assertEqual({r["taskType"] for r in body["requests"]}, {"RETRIEVAL_DOCUMENT"})
+        for bad, message in [({"embeddings": [{"values": [0.1] * 4}]}, "wrong number or size"),
+                             ({"embeddings": [{"values": [0.1] * 3}] * 2}, "wrong number or size"),
+                             ({"embedding": []}, "unexpected format"), ({"embeddings": [{}] * 2}, "unexpected format")]:
+            with self.subTest(bad=bad), self.assertRaisesRegex(gemini.AIError, message):
+                gemini.embed(["a", "b"], "key", "m", "RETRIEVAL_DOCUMENT", raw_opener(bad), dimensions=4)
+
+    def test_the_gemini_embedder_batches_and_normalises(self):
+        from app.embeddings import GeminiEmbedder
+        replies = [{"embeddings": [{"values": [3.0, 4.0] + [0.0] * 766}] * n} for n in (100, 100, 50)]
+        replies[2]["embeddings"] = [{"values": [0.0] * 768}] + replies[2]["embeddings"][1:]     # a zero vector
+        opener = raw_opener(*replies)
+        vectors = GeminiEmbedder("key", "m", opener).embed_documents([f"t{i}" for i in range(250)])
+        self.assertEqual([len(body["requests"]) for _, body in opener.sent], [100, 100, 50])
+        self.assertEqual(vectors.shape, (250, 768))
+        self.assertAlmostEqual(float(vectors[0][0]), 0.6, places=5)
+        self.assertAlmostEqual(float((vectors[1] ** 2).sum()), 1.0, places=5)
+        self.assertEqual(float(abs(vectors[200]).sum()), 0.0)                   # left as zero, not NaN
+        query = raw_opener({"embeddings": [{"values": [0.0, 2.0] + [0.0] * 766}]})
+        self.assertEqual(float(GeminiEmbedder("key", "m", query).embed_query("q")[1]), 1.0)
+        self.assertEqual(query.sent[0][1]["requests"][0]["taskType"], "RETRIEVAL_QUERY")
+
+    def test_the_gemini_embedder_needs_a_key(self):
+        from app.embeddings import make_embedder
+        settings = load_settings({"EMBEDDER": "gemini"})
+        with self.assertRaisesRegex(gemini.AIError, "needs GEMINI_API_KEY"):
+            make_embedder(settings)
+
+
 class RenamedEmbedder(HashingEmbedder):
     """Same vectors as the hashing embedder under another name, as if the document came from another embedder."""
     name = "previous-embedder"
@@ -744,6 +1109,139 @@ class ReembedTests(AppTestCase):
         with self.assertLogs("app.store", "WARNING"):
             store = self.store_with(BrokenEmbedder())
         self.assertEqual((store.stats()["passages_indexed"], store.stats()["documents_not_indexed"]), (0, 1))
+
+
+class MeetingEmbedder(HashingEmbedder):
+    """Holds each upload until `parties` uploads are embedding at once, so they race to store the same file."""
+
+    def __init__(self, parties=2):
+        self.barrier = threading.Barrier(parties, timeout=10)
+
+    def embed_documents(self, texts):
+        if len(texts) > 1:                  # an upload, not a start-up re-embedding of nothing
+            self.barrier.wait()
+        return super().embed_documents(texts)
+
+
+class LockCheckingIndex:
+    """Wraps the FAISS index and records whether the store's lock was held during each search."""
+
+    def __init__(self, index, lock):
+        self.index, self.lock, self.searches = index, lock, []
+
+    def __getattr__(self, name):
+        return getattr(self.index, name)
+
+    def search(self, *args, **kwargs):
+        self.searches.append(self.lock.locked())
+        return self.index.search(*args, **kwargs)
+
+
+class ConcurrencyTests(AppTestCase):
+    """Known issue 9: simultaneous uploads of one file hit the unique constraint (a 500); search ran unlocked."""
+
+    def store_with(self, embedder):
+        store = Store(self.settings, embedder)
+        self.addCleanup(store.engine.dispose)
+        return store
+
+    def test_two_simultaneous_uploads_of_one_file_store_it_once(self):
+        store = self.store_with(MeetingEmbedder())
+        data, results, errors = report_pdf(), [], []
+
+        def upload(name):
+            try:
+                results.append(store.add_document(name, data))
+            except Exception as exc:        # noqa: BLE001 - the test reports it
+                errors.append(exc)
+        threads = [threading.Thread(target=upload, args=(n,)) for n in ("a.pdf", "b.pdf")]
+        for t in threads:
+            t.start()
+        for t in threads:
+            t.join()
+        self.assertEqual(errors, [])
+        self.assertEqual(sorted(created for _, created in results), [False, True])
+        self.assertEqual(results[0][0]["id"], results[1][0]["id"])
+        self.assertEqual(len(store.list_documents()), 1)
+        self.assertEqual(store.stats()["passages_indexed"], results[0][0]["chunks"])
+
+    def test_another_process_storing_the_file_first_is_not_an_error(self):
+        """The unique constraint can still fire when another engine process wins the race; the stored
+        document is returned instead of a 500."""
+        store = self.store_with(HashingEmbedder())
+        first, _ = store.add_document("a.pdf", report_pdf())
+        real = store._find_by_sha
+        with mock.patch.object(store, "_find_by_sha", side_effect=[None, None, real(first["sha256"])]):
+            doc, created = store.add_document("b.pdf", report_pdf())
+        self.assertEqual((doc["id"], created), (first["id"], False))
+        self.assertEqual(store.stats()["passages_indexed"], first["chunks"])
+
+    def test_search_holds_the_lock(self):
+        store = self.store_with(HashingEmbedder())
+        doc, _ = store.add_document("a.pdf", report_pdf())
+        store.index = LockCheckingIndex(store.index, store.lock)
+        store.search("What was net income?", 5)
+        store.search("What was net income?", 5, [doc["id"]])
+        self.assertEqual(store.index.searches, [True, True])
+
+
+class MigrationTests(AppTestCase):
+    """Known issue 10: a database created before a column was added (chunks.context) failed at runtime."""
+
+    def create_old_database(self):
+        """The schema before chunks.context existed, with one document and one passage in it."""
+        from sqlalchemy import Column, DateTime, ForeignKey, Integer, LargeBinary, MetaData, String, Table, Text
+        from app.store import now
+        old = MetaData()
+        docs = Table("documents", old,
+                     Column("id", Integer, primary_key=True, autoincrement=True),
+                     Column("filename", String(255), nullable=False),
+                     Column("sha256", String(64), nullable=False, unique=True),
+                     Column("size_bytes", Integer, nullable=False), Column("pages", Integer, nullable=False),
+                     Column("chunks", Integer, nullable=False), Column("embedder", String(100), nullable=False),
+                     Column("uploaded_at", DateTime(timezone=True), nullable=False))
+        passages = Table("chunks", old,
+                         Column("id", Integer, primary_key=True, autoincrement=True),
+                         Column("document_id", Integer, ForeignKey("documents.id", ondelete="CASCADE"), nullable=False),
+                         Column("page", Integer, nullable=False), Column("ordinal", Integer, nullable=False),
+                         Column("text", Text, nullable=False), Column("embedding", LargeBinary, nullable=False))
+        self.settings.data_dir.mkdir(parents=True, exist_ok=True)
+        engine = create_engine(self.settings.database_url)
+        old.create_all(engine)
+        text_ = "Net income: 3,260"
+        with engine.begin() as conn:
+            self.old_id = conn.execute(docs.insert().values(
+                filename="old.txt", sha256="0" * 64, size_bytes=17, pages=1, chunks=1, embedder=HashingEmbedder.name,
+                uploaded_at=now())).inserted_primary_key[0]
+            conn.execute(passages.insert().values(document_id=self.old_id, page=1, ordinal=0, text=text_,
+                                                  embedding=HashingEmbedder().embed_documents([text_])[0].tobytes()))
+        engine.dispose()
+
+    def test_an_older_database_gains_the_missing_columns_at_start_up(self):
+        self.create_old_database()
+        store = Store(self.settings, HashingEmbedder())
+        self.addCleanup(store.engine.dispose)
+        hits = store.search("What was net income?", 5)
+        self.assertEqual([(h["text"], h["context"]) for h in hits], [("Net income: 3,260", "")])
+        self.assertEqual(store.page_text(self.old_id, 1), "Net income: 3,260")
+        doc, created = store.add_document("new.txt", b"Statement of Income\n(in thousands)\nInterest income: 21,870")
+        self.assertTrue(created)
+
+    def test_the_migration_is_idempotent(self):
+        from app.store import add_missing_columns
+        self.create_old_database()
+        first = Store(self.settings, HashingEmbedder())
+        self.addCleanup(first.engine.dispose)
+        self.assertEqual(add_missing_columns(first.engine), [])
+        second = Store(self.settings, HashingEmbedder())          # a restart on the migrated database
+        self.addCleanup(second.engine.dispose)
+        self.assertEqual(second.stats()["passages_indexed"], 1)
+
+    def test_a_current_database_needs_nothing(self):
+        store = Store(self.settings, HashingEmbedder())
+        self.addCleanup(store.engine.dispose)
+        from app.store import add_missing_columns
+        self.assertEqual(add_missing_columns(store.engine), [])
 
 
 class SpaRoutingTests(AppTestCase):
