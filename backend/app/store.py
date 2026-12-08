@@ -64,6 +64,10 @@ NEEDS_REVIEW = ("unverified", "not_found")
 REVIEW_DECISIONS = ("confirmed_gap", "answer_found", "retrieval_miss", "document_missing", "other")
 
 
+class NotReviewable(ValueError):
+    """The question's outcome is not one that a person reviews (see NEEDS_REVIEW)."""
+
+
 def now():
     return datetime.now(timezone.utc)
 
@@ -231,12 +235,17 @@ class Store:
             return [dict(r) for r in rows]
 
     def record_review(self, question_id, decision, reviewer, note=""):
-        """Record one reviewer's decision. Returns the review, or None if there is no such question."""
+        """Record one reviewer's decision. Returns the review, or None if there is no such question.
+        Raises NotReviewable for a question whose outcome is not in NEEDS_REVIEW (an answered one, say)."""
         if decision not in REVIEW_DECISIONS:
             raise ValueError(f"decision must be one of: {', '.join(REVIEW_DECISIONS)}")
         with self.engine.begin() as conn:
-            if conn.execute(select(questions.c.id).where(questions.c.id == question_id)).first() is None:
+            status = conn.execute(select(questions.c.status).where(questions.c.id == question_id)).scalar()
+            if status is None:
                 return None
+            if status not in NEEDS_REVIEW:
+                raise NotReviewable(f"This question's outcome is '{status}'. Only these outcomes are reviewed: "
+                                    f"{', '.join(NEEDS_REVIEW)}.")
             conn.execute(delete(reviews).where(reviews.c.question_id == question_id))     # latest decision wins
             conn.execute(insert(reviews).values(question_id=question_id, decision=decision, reviewer=reviewer[:100],
                                                 note=note[:2000], reviewed_at=now()))
@@ -248,7 +257,12 @@ class Store:
             by_status = dict(conn.execute(select(questions.c.status, func.count()).group_by(questions.c.status)).all())
             latencies = sorted(r[0] for r in conn.execute(select(questions.c.latency_ms)
                                                           .where(questions.c.latency_ms.is_not(None))))
-            reviewed = dict(conn.execute(select(reviews.c.decision, func.count()).group_by(reviews.c.decision)).all())
+            # Only reviews of outcomes that need one count, so awaiting_review never goes below zero. Reviews of
+            # other questions are refused, but a database from before that rule may still hold some.
+            reviewed = dict(conn.execute(select(reviews.c.decision, func.count())
+                                         .join(questions, questions.c.id == reviews.c.question_id)
+                                         .where(questions.c.status.in_(NEEDS_REVIEW))
+                                         .group_by(reviews.c.decision)).all())
             first, last = conn.execute(select(func.min(questions.c.asked_at), func.max(questions.c.asked_at))).one()
         total = sum(by_status.values())
         needs = sum(by_status.get(s, 0) for s in NEEDS_REVIEW)

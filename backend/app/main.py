@@ -17,7 +17,7 @@ from .config import ROOT, load_settings
 from .documents import DocumentError
 from .embeddings import make_embedder
 from .sources import source_for
-from .store import REVIEW_DECISIONS, Store
+from .store import REVIEW_DECISIONS, NotReviewable, Store
 
 FRONTEND = ROOT / "frontend" / "dist"
 
@@ -115,6 +115,8 @@ def create_app(settings=None, opener=None):
     def review(question_id: int, body: Review):
         try:
             saved = store.record_review(question_id, body.decision, body.reviewer, body.note)
+        except NotReviewable as exc:
+            raise HTTPException(409, str(exc)) from None
         except ValueError as exc:
             raise HTTPException(422, str(exc)) from None
         if saved is None:

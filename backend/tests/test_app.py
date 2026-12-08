@@ -415,6 +415,31 @@ class ReviewAndUsageTests(AppTestCase):
         self.assertEqual(self.client.post("/api/reviews/999", json={"decision": "other", "reviewer": "a"}).status_code, 404)
         self.assertEqual(self.client.post(f"/api/reviews/{qid}", json={"decision": "other", "reviewer": ""}).status_code, 422)
 
+    def test_an_answered_question_cannot_be_reviewed_and_the_count_stays_right(self):
+        """Known issue 2: a review of an answered question was accepted and made awaiting_review -1."""
+        queued = {q["id"] for q in self.client.get("/api/review-queue").json()}
+        answered = next(i for i in (1, 2, 3) if i not in queued)
+        r = self.client.post(f"/api/reviews/{answered}", json={"decision": "other", "reviewer": "a"})
+        self.assertEqual(r.status_code, 409)
+        self.assertIn("'answered'", r.json()["detail"])
+        u = self.client.get("/api/usage").json()
+        self.assertEqual((u["needs_review"], u["reviewed"], u["awaiting_review"]), (2, 0, 2))
+
+    def test_reviews_of_other_outcomes_already_in_the_database_are_not_counted(self):
+        from app.store import reviews, now
+        from sqlalchemy import insert
+        store = self.client.app.state.store
+        queued = {q["id"] for q in self.client.get("/api/review-queue").json()}
+        answered = next(i for i in (1, 2, 3) if i not in queued)
+        with store.engine.begin() as conn:      # written before reviews of answered questions were refused
+            conn.execute(insert(reviews).values(question_id=answered, decision="other", reviewer="a", reviewed_at=now()))
+        u = self.client.get("/api/usage").json()
+        self.assertEqual((u["reviewed"], u["awaiting_review"], u["review_decisions"]), (0, 2, {}))
+        for qid in queued:
+            self.client.post(f"/api/reviews/{qid}", json={"decision": "confirmed_gap", "reviewer": "a"})
+        u = self.client.get("/api/usage").json()
+        self.assertEqual((u["reviewed"], u["awaiting_review"]), (2, 0))
+
     def test_usage_report_shows_adoption_and_quality(self):
         u = self.client.get("/api/usage").json()
         self.assertEqual(u["questions"], 3)
