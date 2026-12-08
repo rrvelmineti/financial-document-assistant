@@ -116,6 +116,7 @@ describe("Try it: disabled state", () => {
       [loadTryConfig({ TRY_BUYER_PRIVATE_KEY: KEY }), {}, true],
       [tryEnv(), { demoBuyerAddress: SELLER }, true],
       [tryEnv(), {}, false],
+      [tryEnv(), { agentTokenAddress: "" }, true],
     ] as Array<[TryConfig, Partial<Config>, boolean]>) {
       const { base } = await gateway({ tryConfig, runner: quickRunner, balance: rich, scriptExists: () => built }, over);
       expect(await (await fetch(`${base}/try`)).text()).toContain("not enabled on this deployment");
@@ -192,7 +193,7 @@ describe("Try it: the key stays out of reach", () => {
     const dir = mkdtempSync(join(tmpdir(), "try-leak-"));
     mkdirSync(join(dir, "dist/src"), { recursive: true });
     writeFileSync(join(dir, "dist/src/try-run.js"),
-      `process.stdout.write(JSON.stringify({ type: "error", message: "key=" + process.env.BUYER_PRIVATE_KEY + " KEY=" + process.env.BUYER_PRIVATE_KEY.toUpperCase() + " argv=" + process.argv.slice(1).join(" ") + " addr=" + process.env.BUYER_ADDRESS + " secretEnv=" + Object.keys(process.env).filter(k => k.startsWith("TRY_")).join(",") }) + "\\n");`);
+      `process.stdout.write(JSON.stringify({ type: "error", message: "key=" + process.env.BUYER_PRIVATE_KEY + " KEY=" + process.env.BUYER_PRIVATE_KEY.toUpperCase() + " argv=" + process.argv.slice(1).join(" ") + " addr=" + process.env.BUYER_ADDRESS + " pinned=" + process.env.AGENT_TOKEN_ADDRESS + " secretEnv=" + Object.keys(process.env).filter(k => k.startsWith("TRY_")).join(",") }) + "\\n");`);
     const { base } = await gateway({ tryConfig: tryEnv({ TRY_BUYER_DIR: dir }), balance: rich });
     const r = await run(base, "What was the budget deficit?");
     const shown = JSON.stringify(r.events);
@@ -200,6 +201,7 @@ describe("Try it: the key stays out of reach", () => {
     expect(shown.toLowerCase()).not.toContain(KEY.toLowerCase());
     expect(shown).toContain("key=[redacted] KEY=[redacted]");
     expect(shown).toContain(`addr=${BUYER}`);
+    expect(shown).toContain("pinned=ccd:test/cis-2:abc"); // the demo buyer pays only this gateway's own token
     expect(shown).toContain("secretEnv="); // no TRY_* variables reach the child
     expect(shown).not.toMatch(/secretEnv=TRY_/);
     expect(shown).toMatch(/argv=\S*try-run\.js addr/); // the script, and nothing else, on the command line
@@ -347,7 +349,7 @@ describe("Try it, end to end: the real demo buyer pays this gateway's public POS
     });
     Object.assign(urls, { registry, walletProxy, verifier: `${verifierBase}/v0/verify` });
     const tryConfig = tryEnv({ CONCORDIUM_MCP_URL: `${registry}/mcp`, CCD_WALLET_PROXY_URL: walletProxy, WARMUP_SECONDS: "0", CONCORDIUM_VERIFIER_URL: urls.verifier });
-    g = await gateway({ tryConfig, confirmWaitMs: 2_000 }, {}, {
+    g = await gateway({ tryConfig, confirmWaitMs: 2_000 }, { agentTokenAddress: TOKEN }, {
       engineFetch, agentCard: (base) => (card = cardFor(base)),
       // The seller's proof as /prove makes it: bound to this gateway's origin and payTo.
       sellerProof: (base) => Buffer.from(JSON.stringify(sellerProof({ origin: new URL(base).origin, payTo: SELLER, today: new Date() }))),
@@ -359,7 +361,8 @@ describe("Try it, end to end: the real demo buyer pays this gateway's public POS
     const r = await run(g.base, "What was the U.S. government's budget deficit for fiscal year 2025?");
     expect(r.status).toBe(200);
     const types = r.events.map((e) => e.type);
-    const order = ["start", "search", "candidate", "trust", "seller_identity", "balance", "question", "offer", "vetted", "signed", "answer", "audit", "confirmed", "end"];
+    // Pinned to this gateway's token: no search by name, straight to the registry entry for that token.
+    const order = ["start", "candidate", "trust", "seller_identity", "balance", "question", "offer", "vetted", "signed", "answer", "audit", "confirmed", "end"];
     expect(types.filter((t) => order.includes(t))).toEqual(order);
     expect(types).not.toContain("error");
 
@@ -383,7 +386,8 @@ describe("Try it, end to end: the real demo buyer pays this gateway's public POS
     expect(answer.auditUrl).toBe(`${g.base}/audit/${by("confirmed").audit_url.split("/").at(-1)}`);
     expect(by("audit")).toMatchObject({ ok: true });
     expect(by("confirmed")).toMatchObject({ endpoint: `${g.base}/ask`, settlement_status: "settled", transaction: answer.transaction, verdict: "answered" });
-    expect(registryCalls).toEqual(expect.arrayContaining(["search_agents", "agent_by_token_address", "check_badge"]));
+    expect(registryCalls).toEqual(expect.arrayContaining(["agent_by_token_address", "check_badge"]));
+    expect(registryCalls).not.toContain("search_agents");
 
     // The facilitator verified and settled exactly this payment, to the on-chain agentWallet.
     expect(g.facilitator.verified).toHaveLength(1);

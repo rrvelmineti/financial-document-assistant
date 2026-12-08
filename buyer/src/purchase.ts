@@ -91,6 +91,17 @@ export type Emit = (event: PurchaseEvent) => void;
 
 export type Candidate = { tokenAddress: string; agent: AgentRecord };
 
+/**
+ * A search by name finds every registered agent whose URI matches, and anyone with a Concordium identity can
+ * register a look-alike with its own valid badge. The registry proves an agent is registered and badged, not that
+ * it is the seller you meant. TRUSTED_SELLERS (comma-separated token addresses) keeps only the sellers you chose;
+ * AGENT_TOKEN_ADDRESS pins exactly one.
+ */
+export function allowedTokens(tokens: string[], env: NodeJS.ProcessEnv): string[] {
+  const list = (env.TRUSTED_SELLERS ?? "").split(",").map((t) => t.trim()).filter(Boolean);
+  return list.length ? tokens.filter((t) => list.includes(t)) : tokens;
+}
+
 /** Candidate sellers from the registry alone: nothing is fetched from the seller yet. */
 export async function discover(env: NodeJS.ProcessEnv, emit: Emit): Promise<{ given: boolean; candidates: Candidate[] }> {
   const given = env.AGENT_TOKEN_ADDRESS?.trim();
@@ -99,8 +110,10 @@ export async function discover(env: NodeJS.ProcessEnv, emit: Emit): Promise<{ gi
   else {
     const query = env.AGENT_QUERY || "verifiedanswers";
     const agents = await searchAgents(query);
-    emit({ type: "search", query, matches: agents.length });
-    for (const a of agents) tokens.push(await tokenAddressOf(a));
+    const found: string[] = [];
+    for (const a of agents) found.push(await tokenAddressOf(a));
+    tokens.push(...allowedTokens(found, env));
+    emit({ type: "search", query, matches: tokens.length });
   }
   const candidates: Candidate[] = [];
   for (const tokenAddress of tokens) {

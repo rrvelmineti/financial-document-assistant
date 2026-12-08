@@ -59,6 +59,10 @@ stateless) through the x402 MCP transport (`@x402/mcp`), with the same Concordiu
    - Concordium's checker returns `badge_valid`
    - the agent is `Active`
 4. **Refuses to sign any payment whose `payTo` is not the on-chain `agentWallet`.**
+5. **Pays only the seller it meant.** The registry proves an agent is registered and badged, not that it is the
+   seller you meant: anyone with a Concordium identity can register a look-alike with its own badge. So the buyer
+   pins a seller (`AGENT_TOKEN_ADDRESS`) or keeps an allowlist (`TRUSTED_SELLERS`). The public `/try` demo buyer is
+   always pinned to the gateway's own token.
 
 **Zero-knowledge identity proofs, checked per request, both ways.** Every Concordium account comes from an identity verified by an identity provider; Concordium Web3 ID lets the account's owner prove facts about that identity without revealing it.
 - The seller publishes a proof at `/.well-known/concordium-proof.json`: the owner of the payTo account is 18 or over. It is bound to this gateway's origin and payTo (`sha256("concordium-x402-seller-proof:v1|<network>|<origin>|<payTo>")`, the binding proposed in x402 issue #4182). Before signing, the buyer has Concordium's hosted testnet verifier check it, and checks the binding, the identity provider, the facts and that the credential belongs to the payTo account. Missing or invalid: `seller_identity_not_verified`, nothing signed.

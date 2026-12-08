@@ -79,6 +79,9 @@ export const runnerScript = (t: TryConfig) => resolve(t.buyerDir, "dist/src/try-
 /** Why the page is disabled, or null when it can run. Checks presence only: no value is ever shown. */
 export function disabledReason(t: TryConfig | null, config: Config, scriptExists: (p: string) => boolean = existsSync): string | null {
   if (!t || !t.buyerAddress || !t.keySet) return "Try it is not enabled on this deployment (no demo buyer is configured).";
+  // The demo buyer pays only this gateway's own registered token: a search by name would pay the newest agent
+  // whose URI matches, and anyone with a Concordium identity can register a look-alike with its own badge.
+  if (!config.agentTokenAddress) return "Try it is not enabled on this deployment: the seller's token address (AGENT_TOKEN_ADDRESS) is not configured.";
   if (t.buyerAddress !== config.demoBuyerAddress)
     return "Try it is not enabled on this deployment: the demo buyer must be the public demo account (TRY_BUYER_ADDRESS must equal DEMO_BUYER_ADDRESS).";
   if (!scriptExists(runnerScript(t))) return "Try it is not enabled on this deployment: the buyer agent is not built.";
@@ -208,6 +211,7 @@ export function childRunner(t: TryConfig, config: Config, baseEnv: NodeJS.Proces
       ...t.passEnv,
       NETWORK: config.network,
       TRUSTED_REGISTRY: config.trustedRegistry.caip10,
+      AGENT_TOKEN_ADDRESS: config.agentTokenAddress, // pinned: the buyer pays this seller or no one
       CCD_SUBMIT: "wallet-proxy", // HTTPS only: no gRPC client in the child
       CCD_WALLET_PROXY_URL: t.walletProxyUrl,
       BUYER_ADDRESS: t.buyerAddress,

@@ -84,3 +84,14 @@ describe("demo questions", () => {
     expect(rows).toEqual(DEMO_QUESTIONS);
   });
 });
+
+describe("seller allowlist (TRUSTED_SELLERS)", () => {
+  it("drops a newer, badged look-alike found by name, and keeps every match when no list is set", async () => {
+    const { allowedTokens } = await import("../src/purchase.js");
+    const found = ["impostor-1999", "ours-1843"]; // newest first, as searchAgents sorts them
+    expect(allowedTokens(found, { TRUSTED_SELLERS: "ours-1843" })).toEqual(["ours-1843"]);
+    expect(allowedTokens(found, { TRUSTED_SELLERS: " ours-1843 , other " })).toEqual(["ours-1843"]);
+    expect(allowedTokens(found, {})).toEqual(found);
+    expect(allowedTokens(found, { TRUSTED_SELLERS: "nobody" })).toEqual([]);
+  });
+});
