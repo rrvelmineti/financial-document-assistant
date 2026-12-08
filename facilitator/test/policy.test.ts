@@ -65,3 +65,13 @@ describe("sponsorship policy", () => {
     expect(s.kinds[0].extra.feePayer).toBe("F");
   });
 });
+
+describe("startup", () => {
+  it("refuses to run without a token unless explicitly allowed open", () => {
+    const policy = { network: "ccd:x", allowedPayTo: [], maxAmount: {} } as unknown as Policy;
+    const facilitator = {} as Facilitator;
+    expect(() => createFacilitatorApp({ facilitator, policy })).toThrow(/FACILITATOR_TOKEN must be set/);
+    expect(() => createFacilitatorApp({ facilitator, policy, token: "" })).toThrow(/FACILITATOR_TOKEN must be set/);
+    expect(() => createFacilitatorApp({ facilitator, policy, allowOpen: true })).not.toThrow();
+  });
+});

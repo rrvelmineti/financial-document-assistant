@@ -70,6 +70,7 @@ describe.skipIf(!url)("PgAuditStore", () => {
     await client.connect();
     await expect(client.query("UPDATE audit_records SET billable = false")).rejects.toThrow(/append-only/);
     await expect(client.query("DELETE FROM audit_records")).rejects.toThrow(/append-only/);
+    await expect(client.query("TRUNCATE audit_records")).rejects.toThrow(/append-only/);
     await client.end();
   });
 });

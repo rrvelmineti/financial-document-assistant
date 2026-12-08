@@ -51,7 +51,12 @@ function bearer(token: string) {
   };
 }
 
-export function createFacilitatorApp({ facilitator, policy, token }: { facilitator: Facilitator; policy: Policy; token?: string }) {
+/**
+ * `token` is required: every settlement costs the sponsor about 6.84 CCD in fees, so an open /settle lets anyone
+ * spend the sponsor's balance on payments to our sellers. Only `allowOpen` (local tests) runs without one.
+ */
+export function createFacilitatorApp({ facilitator, policy, token, allowOpen = false }: { facilitator: Facilitator; policy: Policy; token?: string; allowOpen?: boolean }) {
+  if (!token && !allowOpen) throw new Error("FACILITATOR_TOKEN must be set: the facilitator refuses to run open (set FACILITATOR_ALLOW_OPEN=1 for local tests only).");
   const app = express();
   app.disable("x-powered-by");
   app.use(express.json({ limit: "64kb" }));
