@@ -13,10 +13,12 @@
     "ask": "tsx src/demo.ts --ask",
     "negative": "tsx src/demo.ts --negative-only",
     "mcp-ask": "tsx src/mcp-ask.ts",
+    "a2a-ask": "tsx src/a2a-ask.ts",
     "test": "vitest run",
     "typecheck": "tsc -p tsconfig.json --noEmit"
   },
   "dependencies": {
+    "@a2a-js/sdk": "1.3.0",
     "@concordium/web-sdk": "^12.1.0",
     "@modelcontextprotocol/sdk": "1.32.2",
     "@x402/concordium": "2.33.0",

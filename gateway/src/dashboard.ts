@@ -188,7 +188,7 @@ export function renderDashboard(d: DashboardData): string {
 <td data-label="Seq"><a class="mono" href="${esc(`${d.publicUrl}/audit/${row.id}`)}">#${row.seq}</a></td>
 <td data-label="Time" class="t">${esc(utc(pub.finished_at))}</td>
 <td data-label="Question" class="q">${question}</td>
-<td data-label="Verdict">${esc(verdictLabel({ status: pub.verdict, billable: pub.billable }))}${record?.request.transport === "mcp" ? `<br><span class="muted">via MCP</span>` : ""}${pub.fault_injection ? `<br><span class="pill warn" title="A figure was altered on purpose before verification, to show the verifier withholding it. Never charged.">fault-injection demo</span>` : ""}${pub.buyer_proof === "verified" ? `<br><span class="pill" title="The payer's zero-knowledge identity proof was checked with Concordium's testnet verifier before the payment was verified. Nothing about the payer is stored.">buyer proof ✓</span>` : ""}</td>
+<td data-label="Verdict">${esc(verdictLabel({ status: pub.verdict, billable: pub.billable }))}${record?.request.transport === "mcp" ? `<br><span class="muted">via MCP</span>` : record?.request.transport === "a2a" ? `<br><span class="muted">via A2A</span>` : ""}${pub.fault_injection ? `<br><span class="pill warn" title="A figure was altered on purpose before verification, to show the verifier withholding it. Never charged.">fault-injection demo</span>` : ""}${pub.buyer_proof === "verified" ? `<br><span class="pill" title="The payer's zero-knowledge identity proof was checked with Concordium's testnet verifier before the payment was verified. Nothing about the payer is stored.">buyer proof ✓</span>` : ""}</td>
 <td data-label="Charge"><span class="pill ${charge.charged ? "paid" : "free"}">${esc(charge.text)}</span></td>
 <td data-label="CCDExplorer">${txCell}</td>
 <td data-label="Record hash">${hash(row.record_hash)}</td>
@@ -285,6 +285,7 @@ footer { margin: 24px 0 8px; font-size: .85em; }
 <dt>Pay to</dt><dd class="mono">${esc(d.sellerAddress)}</dd>
 <dt>Endpoint</dt><dd class="mono">POST ${esc(`${d.publicUrl}/ask`)}</dd>
 <dt>MCP</dt><dd class="mono">${esc(`${d.publicUrl}/mcp`)} <span class="muted">tool ask_verified</span></dd>
+<dt>A2A</dt><dd class="mono">${esc(`${d.publicUrl}/a2a`)} <span class="muted">JSON-RPC 0.3, a2a-x402 v0.2</span></dd>
 </dl>
 </section>
 <section class="card" aria-label="Audit log">

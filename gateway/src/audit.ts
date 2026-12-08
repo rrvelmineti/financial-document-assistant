@@ -53,8 +53,8 @@ export interface AuditRecord {
   started_at: string;
   finished_at: string;
   agent: { name: string; network: string; token_address: string | null; agent_id: string | null; endpoint: string };
-  /** `transport` and `tool` are set only on MCP calls; HTTP records are unchanged. */
-  request: { question: string; question_sha256: string; document_ids: number[] | null; transport?: "mcp"; tool?: string };
+  /** `transport` is set only on MCP calls (with `tool`) and A2A calls (with `method`, `task_id`); HTTP records are unchanged. */
+  request: { question: string; question_sha256: string; document_ids: number[] | null; transport?: "mcp" | "a2a"; tool?: string; method?: string; task_id?: string };
   result: {
     status: string;
     billable: boolean;

@@ -16,6 +16,7 @@ import { writeFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { sha256Hex } from "../src/audit.js";
 import { IDENTITY_EXTENSION_PATH } from "../src/identity-card.js";
+import { A2A_PATH, A2A_PROTOCOL_VERSION, X402_EXTENSION_URI } from "../src/a2a.js";
 import { MCP_PATH, MCP_TOOL } from "../src/mcp.js";
 import { CAIP2, cardUrl, env, mcp } from "./lib.js";
 
@@ -42,8 +43,8 @@ const description =
   "Answers questions about public US federal financial reports (FDIC 2024 annual report financial section, SEC FY2025 agency financial report, " +
   "FY2025 Financial Report of the US Government). Every answer is checked before it is sold: each quote must appear word for word in the cited " +
   "page and every figure must appear in the cited text. Each citation links to the official source PDF at the cited page. Buyers pay over x402 " +
-  "on Concordium only when that check passes; withheld and not-found answers are free. Available as POST /ask and as the paid MCP tool " +
-  "ask_verified at /mcp. Every request writes a hash-chained audit record (EU AI Act Article 12 style). The seller proves in zero knowledge " +
+  "on Concordium only when that check passes; withheld and not-found answers are free. Available as POST /ask, as the paid MCP tool " +
+  "ask_verified at /mcp, and as an A2A agent (JSON-RPC 0.3, a2a-x402 v0.2) at /a2a. Every request writes a hash-chained audit record (EU AI Act Article 12 style). The seller proves in zero knowledge " +
   "(Concordium ID) that a verified adult stands behind its account" +
   (identity.required ? ", and buyers must attach the same kind of proof for their paying account." : ".");
 
@@ -60,8 +61,8 @@ const built = await mcp<{ agent_card_json: string; token_address: string }>("bui
       name: "Verified financial answer",
       description:
         "Answer a question from the indexed financial reports with page-level citations (title, page, exact quote, official source link); " +
-        "charged only if every quote and figure is verified. Over HTTP (POST /ask) or MCP (tool ask_verified).",
-      tags: ["finance", "verification", "citations", "x402", "pay-on-verify", "mcp", "zk-identity"],
+        "charged only if every quote and figure is verified. Over HTTP (POST /ask), MCP (tool ask_verified) or A2A (message/send at /a2a).",
+      tags: ["finance", "verification", "citations", "x402", "pay-on-verify", "mcp", "a2a", "zk-identity"],
       examples: ["What was the FDIC's net income in 2024?", "What was the US government's net cost of operations in FY2025?"],
     },
   ],
@@ -71,6 +72,13 @@ const card = JSON.parse(built.agent_card_json);
 const askUrl = `${publicUrl}/ask`;
 const mcpUrl = `${publicUrl}${MCP_PATH}`;
 const mcpEndpoint = { endpoint: mcpUrl, transport: "streamable-http", tool: MCP_TOOL };
+const a2aUrl = `${publicUrl}${A2A_PATH}`;
+
+// A2A 0.3: the main url serves the preferred transport (JSON-RPC at /a2a); the card itself stays at agentUri.
+card.protocolVersion = A2A_PROTOCOL_VERSION;
+card.url = a2aUrl;
+card.preferredTransport = "JSONRPC";
+card.additionalInterfaces = [{ url: a2aUrl, transport: "JSONRPC" }];
 
 card.type = "https://eips.ethereum.org/EIPS/eip-8004#registration-v1";
 card.provider = { organization: "VerifiedAnswers", url: publicUrl };
@@ -78,6 +86,7 @@ card.documentationUrl = `${publicUrl}/`;
 card.services = [
   { name: "x402", endpoint: askUrl, version: "2" }, // first and by name: buyers find the paid HTTP endpoint here
   { name: "MCP", endpoint: mcpUrl, version: "2025-06-18" }, // the same, as the paid MCP tool ask_verified
+  { name: "A2A", endpoint: a2aUrl, version: A2A_PROTOCOL_VERSION }, // the same, as an A2A agent (message/send)
   { name: "agent-card", endpoint: agentUri, version: "1.0" },
   { name: "audit-log", endpoint: `${publicUrl}/audit/head`, version: "1" },
 ];
@@ -85,10 +94,12 @@ card.x402Support = true;
 card.active = true;
 card.capabilities.extensions.push(
   {
-    uri: "https://github.com/google-a2a/a2a-x402/v0.1",
-    description: "Payments over x402 (exact scheme) on Concordium, fees sponsored by the seller's facilitator.",
+    uri: X402_EXTENSION_URI,
+    description:
+      "Payments over x402 (exact scheme) on Concordium for message/send at the A2A endpoint (a2a-x402 v0.2 Standalone flow), fees sponsored by " +
+      "the seller's facilitator. Charged only for verified answers: free answers end payment-verified with a not_billable receipt.",
     required: true,
-    params: { network: CAIP2, scheme: "exact", asset: priceAsset, amount: priceAmount, payTo: owner, endpoint: askUrl, mcp: mcpEndpoint },
+    params: { network: CAIP2, scheme: "exact", asset: priceAsset, amount: priceAmount, payTo: owner, endpoint: a2aUrl, transport: "JSONRPC" },
   },
   {
     uri: `${publicUrl}/extensions/pay-on-verify/v1`,

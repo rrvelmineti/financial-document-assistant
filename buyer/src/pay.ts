@@ -64,14 +64,14 @@ export function refuse(offer: Offer, rules: Rules): string | null {
 }
 
 /** Which of the card's paid endpoints is being paid: the HTTP x402 route or the MCP tool endpoint. */
-export type Via = "x402" | "mcp";
+export type Via = "x402" | "mcp" | "a2a";
 
 /** Why paying `offer` at `endpoint` is refused, given what the registry says serves that endpoint. */
 export function vetOffer(offer: Offer, endpoint: string, seller: RegisteredSeller | null, limits: Limits, via: Via = "x402"): string | null {
-  const kind = via === "mcp" ? "MCP" : "x402";
+  const kind = via === "mcp" ? "MCP" : via === "a2a" ? "A2A" : "x402";
   if (!seller) return `${endpoint} is not the ${kind} endpoint of any agent in the Concordium Agent Registry`;
   const { report, agent } = seller;
-  const advertised = via === "mcp" ? report.mcpEndpoint : report.endpoint;
+  const advertised = via === "mcp" ? report.mcpEndpoint : via === "a2a" ? report.a2aEndpoint : report.endpoint;
   if (!advertised || !sameEndpoint(advertised, endpoint)) {
     return `agent ${agent.token_id} advertises ${advertised ?? `no ${kind} endpoint`}, not ${endpoint}`;
   }
@@ -87,7 +87,7 @@ export type SellerLookup = (endpoint: string) => Promise<RegisteredSeller | null
 export const knownSellers =
   (...sellers: RegisteredSeller[]): SellerLookup =>
   async (endpoint) =>
-    sellers.find((s) => [s.report.endpoint, s.report.mcpEndpoint].some((e) => e && sameEndpoint(e, endpoint))) ?? null;
+    sellers.find((s) => [s.report.endpoint, s.report.mcpEndpoint, s.report.a2aEndpoint].some((e) => e && sameEndpoint(e, endpoint))) ?? null;
 
 /** Thrown when the buyer refuses an offer. Nothing was signed. */
 export class PaymentRefused extends Error {

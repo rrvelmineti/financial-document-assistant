@@ -14,7 +14,7 @@ export type Draft = Omit<AuditRecord, "finished_at" | "payment"> & {
   payment: Omit<AuditRecord["payment"], "settlement_status" | "transaction" | "error">;
 };
 
-export type Transport = "http" | "mcp";
+export type Transport = "http" | "mcp" | "a2a";
 
 export const QUESTION_MIN = 3;
 export const QUESTION_MAX = 1000;
@@ -44,9 +44,9 @@ export function payerFromHeader(header: string | undefined): { payload: PaymentP
   }
 }
 
-/** The request half of the audit record. MCP records name their transport; HTTP records stay as they were. */
-export function auditBase(config: Config, opts: { id: string; question: string; documentIds: number[] | null; transport: Transport }) {
-  const endpoint = opts.transport === "mcp" ? `${config.publicUrl}/mcp` : `${config.publicUrl}/ask`;
+/** The request half of the audit record. MCP and A2A records name their transport; HTTP records stay as they were. */
+export function auditBase(config: Config, opts: { id: string; question: string; documentIds: number[] | null; transport: Transport; taskId?: string }) {
+  const endpoint = `${config.publicUrl}${opts.transport === "mcp" ? "/mcp" : opts.transport === "a2a" ? "/a2a" : "/ask"}`;
   return {
     v: 2 as const,
     id: opts.id,
@@ -63,6 +63,7 @@ export function auditBase(config: Config, opts: { id: string; question: string; 
       question_sha256: sha256Hex(opts.question),
       document_ids: opts.documentIds,
       ...(opts.transport === "mcp" ? { transport: "mcp" as const, tool: "ask_verified" } : {}),
+      ...(opts.transport === "a2a" ? { transport: "a2a" as const, method: "message/send", ...(opts.taskId ? { task_id: opts.taskId } : {}) } : {}),
     },
   };
 }

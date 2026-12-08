@@ -81,6 +81,8 @@ export interface TrustReport {
   endpoint: string | null;
   /** The card's paid MCP endpoint (services entry named "MCP"), if it advertises one. */
   mcpEndpoint?: string | null;
+  /** The card's A2A JSON-RPC endpoint: `url` of an A2A 0.3 card whose preferredTransport is JSONRPC, if any. */
+  a2aEndpoint?: string | null;
   agentWallet: string | null;
   /** SHA-256 of the card served at agent_uri (null when none could be fetched). */
   cardSha256?: string | null;
@@ -108,6 +110,15 @@ export async function searchAgents(query: string): Promise<AgentRecord[]> {
 }
 
 const caipAccount = (value: unknown) => (typeof value === "string" ? value.split(":").at(-1) ?? null : null);
+
+/** A2A 0.3: the card's main `url` serves its preferredTransport. Only a JSON-RPC 0.3 url on http(s) counts. */
+export function a2aEndpointOf(card: any): string | null {
+  const url = card?.url;
+  if (typeof url !== "string" || !/^https?:\/\//.test(url)) return null;
+  if (card?.preferredTransport !== "JSONRPC" || typeof card?.protocolVersion !== "string" || !card.protocolVersion.startsWith("0.3")) return null;
+  if (url === card?.services?.find?.((s: any) => s?.name === "agent-card")?.endpoint) return null; // the card's own URL is no endpoint
+  return url;
+}
 
 /** Pure trust decision from what the registry, the seller's URL and the badge checker returned. */
 export function assessTrust(agent: AgentRecord, cardBytes: Uint8Array | null, badge: BadgeVerdict | null, tokenAddress: string): TrustReport {
@@ -148,7 +159,9 @@ export function assessTrust(agent: AgentRecord, cardBytes: Uint8Array | null, ba
   const mcpService = (card?.services ?? []).find((s: any) => typeof s?.name === "string" && s.name.toLowerCase() === "mcp")?.endpoint;
   const mcpEndpoint = typeof mcpService === "string" && /^https?:\/\//.test(mcpService) ? mcpService : null;
 
-  return { ok: checks.every((c) => c.ok), checks, card, endpoint: x402, mcpEndpoint, agentWallet: wallet, cardSha256: hash };
+  const a2aEndpoint = a2aEndpointOf(card);
+
+  return { ok: checks.every((c) => c.ok), checks, card, endpoint: x402, mcpEndpoint, a2aEndpoint, agentWallet: wallet, cardSha256: hash };
 }
 
 /** The agent's on-chain record, from the registry indexer only (the seller is not contacted). */

@@ -31,6 +31,7 @@ import { auditBase, callEngine, type Draft, emptyResult, faultFields, parseAsk, 
 import { type EngineResult, guardFaultInjection } from "./billing.js";
 import type { Config } from "./config.js";
 import { badgeChecker, DASHBOARD_RECORDS, renderDashboard } from "./dashboard.js";
+import { A2A_PATH, a2aRouter } from "./a2a.js";
 import { MCP_PATH, MCP_TOOL, mcpRouter } from "./mcp.js";
 import { SELLER_PROOF_PATH } from "./identity.js";
 import { IDENTITY_EXTENSION_PATH, identityExtensionDoc } from "./identity-card.js";
@@ -128,6 +129,8 @@ export function createApp({ config, facilitator, audit, engineFetch = fetch, age
   app.disable("x-powered-by");
   // Before the 16 kB JSON limit: POST /prove/check takes a proof file (its own 64 kB limit).
   app.use(proveRouter({ ...prove, config }));
+  // Before the 16 kB JSON limit: A2A has its own parser so malformed JSON gets a JSON-RPC parse error.
+  app.use(a2aRouter({ config, facilitator, audit, engineFetch, gate }));
   app.use(express.json({ limit: "16kb" }));
 
   app.get("/health", (_req, res) => {
@@ -141,6 +144,7 @@ export function createApp({ config, facilitator, audit, engineFetch = fetch, age
       paid_endpoint: `${config.publicUrl}/ask`,
       mcp_endpoint: `${config.publicUrl}${MCP_PATH}`,
       mcp_tool: MCP_TOOL,
+      a2a_endpoint: `${config.publicUrl}${A2A_PATH}`,
       agent_card: `${config.publicUrl}/.well-known/agent-card.json`,
       network: config.network,
       price,
