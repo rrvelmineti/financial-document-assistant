@@ -1173,9 +1173,10 @@ class MigrationTests(AppTestCase):
         old.create_all(engine)
         text_ = "Net income: 3,260"
         with engine.begin() as conn:
-            conn.execute(docs.insert().values(id=1, filename="old.txt", sha256="0" * 64, size_bytes=17, pages=1,
-                                              chunks=1, embedder=HashingEmbedder.name, uploaded_at=now()))
-            conn.execute(passages.insert().values(id=1, document_id=1, page=1, ordinal=0, text=text_,
+            self.old_id = conn.execute(docs.insert().values(
+                filename="old.txt", sha256="0" * 64, size_bytes=17, pages=1, chunks=1, embedder=HashingEmbedder.name,
+                uploaded_at=now())).inserted_primary_key[0]
+            conn.execute(passages.insert().values(document_id=self.old_id, page=1, ordinal=0, text=text_,
                                                   embedding=HashingEmbedder().embed_documents([text_])[0].tobytes()))
         engine.dispose()
 
@@ -1185,7 +1186,7 @@ class MigrationTests(AppTestCase):
         self.addCleanup(store.engine.dispose)
         hits = store.search("What was net income?", 5)
         self.assertEqual([(h["text"], h["context"]) for h in hits], [("Net income: 3,260", "")])
-        self.assertEqual(store.page_text(1, 1), "Net income: 3,260")
+        self.assertEqual(store.page_text(self.old_id, 1), "Net income: 3,260")
         doc, created = store.add_document("new.txt", b"Statement of Income\n(in thousands)\nInterest income: 21,870")
         self.assertTrue(created)
 
