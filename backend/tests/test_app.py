@@ -26,6 +26,21 @@ from app.main import create_app
 from app.store import Store
 from tests.fixtures import report_pdf, fake_gemini
 
+class RecordingEmbedder(HashingEmbedder):
+    """The hashing embedder, recording every text it is given."""
+
+    def __init__(self):
+        self.documents, self.queries = [], []
+
+    def embed_documents(self, texts):
+        self.documents.append(list(texts))
+        return super().embed_documents(texts)
+
+    def embed_query(self, text):
+        self.queries.append(text)
+        return super().embed_query(text)
+
+
 NET_INCOME = {"found": True, "answer": "Net income was 3,260 thousand dollars.",
               "citations": [{"passage": "P1", "quote": "Net income: 3,260"}]}
 
@@ -118,9 +133,29 @@ class DocumentTests(AppTestCase):
         chunks = chunk_pages([Page(3, text)])
         self.assertGreater(len(chunks), 1)
         self.assertTrue(all(c.context for c in chunks))
-        self.assertNotIn("Page context", chunks[1].text)           # kept out of the searchable text
         prompt = build_prompt("q", [{"filename": "f.pdf", "page": 3, "text": chunks[1].text, "context": chunks[1].context}])
         self.assertIn("[Stated elsewhere on this page: (Dollars in Thousands); columns: 2024 2023]", prompt)
+
+    def test_the_page_context_is_kept_out_of_the_embedded_text(self):
+        """Known issue 11: the old check looked for a string the code no longer produces. This one checks what
+        the embedder actually receives: each passage's own text, never the context added for the model."""
+        page = ("Statement of Income\n(Dollars in Thousands)\n"
+                + "\n".join(f"Line item {i}: {i * 1000:,} {i * 900:,}" for i in range(80)) + "\n2024 2023")
+        embedder = RecordingEmbedder()
+        store = Store(self.settings, embedder)
+        self.addCleanup(store.engine.dispose)
+        store.add_document("income.txt", page.encode())
+        with store.engine.connect() as conn:
+            stored = conn.execute(text("SELECT text, context FROM chunks ORDER BY ordinal")).all()
+        self.assertEqual(embedder.documents, [[row.text for row in stored]])
+        middle = [row for row in stored if row.context == "(Dollars in Thousands); columns: 2024 2023"]
+        self.assertTrue(middle)                                    # passages that carry context not in their text
+        for embedded in embedder.documents[0]:
+            self.assertNotIn("columns:", embedded)
+        for row in middle:
+            self.assertNotIn("Dollars in Thousands", row.text)
+        store.search("What was line item 40?", 3)
+        self.assertEqual(embedder.queries, ["What was line item 40?"])
 
     def test_pdf_page_limit(self):
         with self.assertRaises(DocumentError):
