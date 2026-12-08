@@ -1,0 +1,60 @@
+{
+  "version": 1,
+  "type": "concordium-x402-buyer-proof",
+  "network": "ccd:4221332d34e1694168c2a0c0b3fd0f27",
+  "facts": [
+    "adult"
+  ],
+  "binding": "concordium-x402-buyer-proof:v1|ccd:4221332d34e1694168c2a0c0b3fd0f27|4LUEAFFdb8ScPkF5A8nbnWuLrrqNDgx7YMYwH7wxWV7pDKEvD4",
+  "challenge": "1d71dbecd2db803e8be1dceee3963ff1cfbfb72c4c335ba321a7abfb16e32572",
+  "created": "2026-12-07T22:40:51.996Z",
+  "validTo": null,
+  "issuers": [
+    0,
+    2,
+    3,
+    4,
+    5
+  ],
+  "verifier": "https://web3id-verifier.testnet.concordium.com/v0/verify",
+  "presentation": {
+    "presentationContext": "1d71dbecd2db803e8be1dceee3963ff1cfbfb72c4c335ba321a7abfb16e32572",
+    "proof": {
+      "created": "2026-12-07T22:40:51.553Z",
+      "proofValue": [],
+      "type": "ConcordiumWeakLinkingProofV1"
+    },
+    "type": "VerifiablePresentation",
+    "verifiableCredential": [
+      {
+        "credentialSubject": {
+          "id": "did:ccd:testnet:cred:b16673ecd9b6091b7fd74ff2b5aa4f64d7a9abbc61fe2580c8585c1cb8626d2ce1b212c8f0ce616423d83024b813c5e5",
+          "proof": {
+            "created": "2026-12-07T22:40:51.553Z",
+            "proofValue": [
+              {
+                "proof": "a63c754b0ef7ee96ff9a924bcca82edc85d377745d132786081e311728c2f3fc25b1d3ad3eaaa4ddedc3da9e9b62add6adb15a8e41a30336bed0493a0e7c7d3baf6292cfca499ce6098d3bc77e2be6affb86018f62680e592b7896b33919f204b8b3291d7cf5775939ca589ccd44325c1ae39fa5ce30f26d13feab04ed21f0cad13d90c41b96e60169a4023354c05f69ab4cae91afcb1d72f6b5a868b3dab437643e65a9a9358a79a9fc87b78d2650311e7a8d5743d052a1dc6ddfbace7f1af2685bd983eace583979c82173fa68336d9ce146f6ad258e51779195e896ea3b297160a885692c4cd241f7b282911ae239fabe2d11407c5c04cf1efdbbaceb3486625ca3b7418e2b2c717f128a7e2dc5c38176735b62d3392f2c84403ea30eb51000000007a6f90b32ac4086f217dba02832a42c1b5ced81ab5865d7667cf451843c24e96131c3ac7b34d81e8aa12c83a757ea97918b0debd39f0d46d841950b586f2c880ce4ee3bb1df4e6b280b76743e4986b4b1c1c8f6ed298e0158f0f02265fc666b5fa99a48fae1e726eed0f5adb34b843074435a1c8434547fd0cf853fe69b6719be437a6d9f4aeeb8a57c574bb8f4fe643c8be67b9584cbbf502d52bc38992473144f6105197254cec072be4cb577bf10bd3e7272727854f0debe3c1aa7a2f79cb7aabec90e0543e20244920e2b3b6c53899c6e690c85a9b1c30aca8b255b9516dfbce1356286f320d5661324c16749a4e9b51925386aeb833c194910404a9a5b5486c6007b23a403e137c66ab90ea53a280e6d483eb67722ec4ec6dbd46f3fd32fb215277c94a89aa2472ce01145dff85c42a565e3ddb7c895757d51866d1214c18bc8365ddcf6f22d444ca0e5a1bfb7268f366c855cf8a011cc6e079861e9012bda7f2d93913c278976be5b21ac0db205903941e924debddeb1f2257fcfdbe7238b138fc62e7571b06b82f8f8d5cd5e07d49a37738ced70362ef8938b16e4b0fe17ac7543a7e34339eaf28d29a1af105091a6ac76f032444826a09c4b8f4ce57c6175667aba93a959f41a7044d057dde4d3780209e0d7c65a132655aa51a27e078a2d17673ad9bb78eee27d0ecd52c04db1a4bb51e6ad0fde0587ae03dd6d13e3610ca27429cbef7dd0d560f4479f746da4b665ede5098c98e584b4d98b0b26b9ae9f54fc13152bad4dd4b3ca325db80a5537834386137ed76217716ed2536b92ad3c29e76eafe49fcfe1c8a18f942f5bfab8eb28e8d0fa6ba444f8dcc68c47967106cf855616f96bcb6df1a3099dd96b8a8de07d3e7b5003384ce4de57d9e0011adbf72247f6f6b2d8c6d9765b77e850873772993fcab9eab7f41a3a57680bae511f37ed281a1e525e1757b1ea5f05a3d94dc391d8ae6089e5de80e2658f9da51b52d98c469542aa743e2957c23065e58b115c42375bfd81e2c6afb78a87a6dc",
+                "type": "AttributeInRange"
+              }
+            ],
+            "type": "ConcordiumZKProofV3"
+          },
+          "statement": [
+            {
+              "attributeTag": "dob",
+              "lower": "18000101",
+              "type": "AttributeInRange",
+              "upper": "20081208"
+            }
+          ]
+        },
+        "issuer": "did:ccd:testnet:idp:0",
+        "type": [
+          "VerifiableCredential",
+          "ConcordiumVerifiableCredential"
+        ]
+      }
+    ]
+  },
+  "account": "4LUEAFFdb8ScPkF5A8nbnWuLrrqNDgx7YMYwH7wxWV7pDKEvD4"
+}

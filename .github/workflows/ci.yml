@@ -58,6 +58,46 @@ jobs:
         working-directory: backend
         run: python -X dev -W error::ResourceWarning -m unittest discover -s tests -t . -v
 
+  agents:
+    name: Agents ${{ matrix.package }} (type check, tests, build)
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    strategy:
+      fail-fast: false
+      matrix:
+        package: [gateway, facilitator, buyer]
+    services:
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_USER: va
+          POSTGRES_PASSWORD: va
+          POSTGRES_DB: va_test
+        ports: ['5432:5432']
+        options: >-
+          --health-cmd "pg_isready -U va" --health-interval 5s --health-timeout 5s --health-retries 10
+    env:
+      TEST_DATABASE_URL: postgresql://va:va@localhost:5432/va_test
+    defaults:
+      run:
+        working-directory: ${{ matrix.package }}
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: |
+            ${{ matrix.package }}/package-lock.json
+            buyer/package-lock.json
+      - run: npm ci
+      - run: npm run typecheck
+      - name: Build the buyer (the gateway's /try tests run it end to end)
+        if: matrix.package == 'gateway'
+        run: npm ci --prefix ../buyer && npm run build --prefix ../buyer
+      - run: npm test
+      - run: npm run build
+
   frontend:
     name: Frontend (tests, type check, build)
     runs-on: ubuntu-latest

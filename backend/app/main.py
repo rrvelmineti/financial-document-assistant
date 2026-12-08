@@ -2,19 +2,21 @@
 
     uvicorn app.main:create_app --factory --app-dir backend --reload
 """
+import hmac
 import time
 from pathlib import Path
 
-from fastapi import FastAPI, File, HTTPException, UploadFile
-from fastapi.responses import FileResponse
+from fastapi import FastAPI, File, HTTPException, Request, UploadFile
+from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
 from . import gemini
-from .answer import answer_question
+from .answer import answer_question, verification_summary, verifier_version
 from .config import ROOT, load_settings
 from .documents import DocumentError
 from .embeddings import make_embedder
+from .sources import source_for
 from .store import REVIEW_DECISIONS, Store
 
 FRONTEND = ROOT / "frontend" / "dist"
@@ -23,6 +25,8 @@ FRONTEND = ROOT / "frontend" / "dist"
 class Ask(BaseModel):
     question: str = Field(min_length=3, max_length=1000)
     document_ids: list[int] | None = None
+    # Demo only: alter one figure in the model's answer before verification (needs DEMO_FAULT_INJECTION=1).
+    fault_injection: bool = False
 
 
 class Review(BaseModel):
@@ -40,6 +44,17 @@ def create_app(settings=None, opener=None):
     store = Store(settings, make_embedder(settings, opener))
     app = FastAPI(title="Financial Document Assistant", version="1.0.0")
     app.state.store, app.state.settings = store, settings
+
+    if settings.internal_api_key:
+        @app.middleware("http")
+        async def require_internal_key(request: Request, call_next):
+            """Behind the payment gateway, only the gateway may call the API (health stays open)."""
+            path = request.url.path
+            if path.startswith("/api/") and path != "/api/health":
+                given = request.headers.get("x-internal-key", "")
+                if not hmac.compare_digest(given.encode(), settings.internal_api_key.encode()):
+                    return JSONResponse({"detail": "Missing or wrong X-Internal-Key."}, status_code=401)
+            return await call_next(request)
 
     @app.get("/api/health")
     def health():
@@ -72,12 +87,24 @@ def create_app(settings=None, opener=None):
     def ask(body: Ask):
         start = time.perf_counter()
         try:
-            result = answer_question(body.question, store, settings, opener, body.document_ids)
+            result = answer_question(body.question, store, settings, opener, body.document_ids, body.fault_injection)
         except gemini.AIError as exc:                     # embedding the question failed
             raise HTTPException(502, str(exc)) from None
         latency = round((time.perf_counter() - start) * 1000)
-        store.log_question(body.question, result, latency)
-        return {**result, "latency_ms": latency}
+        question_id = store.log_question(body.question, result, latency)
+        # Name the exact file versions the answer was checked against (for the audit trail).
+        hashes = store.document_hashes({p["document_id"] for p in result.get("passages", [])}
+                                       | {c["document_id"] for c in result.get("citations", [])})
+        for c in result.get("citations", []):
+            c["document_sha256"] = hashes.get(c["document_id"])
+            c.update(source_for(c["document_sha256"], c["filename"], c["page"]))   # title, publisher, source_url#page=N
+        documents = [{"id": i, "sha256": h} for i, h in sorted(hashes.items())]
+        version = verifier_version(settings.strict_verify)
+        verification = verification_summary(result, version)
+        for key in ("figures_checked", "figures_unsupported"):
+            result.pop(key, None)
+        return {**result, "latency_ms": latency, "question_id": question_id, "verifier_version": version,
+                "verification": verification, "release": settings.release or None, "documents": documents}
 
     @app.get("/api/review-queue")
     def review_queue(limit: int = 50):
@@ -104,6 +131,8 @@ def create_app(settings=None, opener=None):
 
         @app.get("/{path:path}", include_in_schema=False)
         def spa(path: str):
+            if path == "api" or path.startswith("api/"):    # an API client wants JSON, not the web page
+                raise HTTPException(404, "No such API endpoint.")
             return FileResponse(FRONTEND / "index.html")
 
     return app

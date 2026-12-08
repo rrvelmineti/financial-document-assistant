@@ -4,6 +4,7 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "evaluation"))
 import go_live  # noqa: E402
@@ -37,14 +38,43 @@ class GoLiveTests(unittest.TestCase):
         retrieval_only = {k: GOOD[k] for k in ("run_on", "embedder", "answerable", "unanswerable", "retrieval_hits")}
         self.assertEqual(decision(retrieval_only), go_live.NOT_READY)
 
-    def test_the_committed_offline_run_is_not_ready_and_writes_a_report(self):
+    def test_an_offline_run_is_not_ready_and_writes_a_report(self):
+        """Uses its own results file, so re-running run_eval.py (which rewrites evaluation/results) can't break it."""
+        summary = {"run_on": "2026-11-05", "embedder": "hashing-v1", "model": None, "top_k": 10,
+                   "answerable": 20, "unanswerable": 5, "retrieval_hits": 16}
         with tempfile.TemporaryDirectory() as tmp:
-            out = Path(tmp) / "go-live.md"
-            code = go_live.main(["--results", str(go_live.RESULTS / "retrieval-hashing.json"), "--out", str(out)])
+            results, out = Path(tmp) / "retrieval-hashing.json", Path(tmp) / "go-live.md"
+            results.write_text(json.dumps({"summary": summary, "results": []}))
+            code = go_live.main(["--results", str(results), "--out", str(out)])
             self.assertEqual(code, 2)
             text = out.read_text()
             self.assertIn("**Decision: NOT READY**", text)
             self.assertIn("| Retrieval: evidence page among retrieved passages | 16 of 20 (80%)", text)
+
+    def test_the_tests_never_touch_the_committed_results(self):
+        """Guard: re-running evaluation/run_eval.py rewrites evaluation/results/, so no test may read or write there."""
+        committed = go_live.RESULTS.resolve()
+        touched = []
+        real_read, real_write = Path.read_text, Path.write_text
+
+        def spy(real):
+            def wrapper(path, *args, **kwargs):
+                touched.append(Path(path).resolve())
+                return real(path, *args, **kwargs)
+            return wrapper
+
+        with tempfile.TemporaryDirectory() as tmp, \
+                mock.patch.object(Path, "read_text", spy(real_read)), mock.patch.object(Path, "write_text", spy(real_write)):
+            results, out = Path(tmp) / "run.json", Path(tmp) / "go-live.md"
+            results.write_text(json.dumps({"summary": GOOD, "results": []}))
+            self.assertEqual(go_live.main(["--results", str(results), "--out", str(out)]), 0)   # 0 = GO
+        self.assertTrue(touched)
+        self.assertFalse([p for p in touched if committed in p.parents], "a test read or wrote evaluation/results/")
+
+    def test_a_missing_results_file_is_not_ready(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            out = Path(tmp) / "go-live.md"
+            self.assertEqual(go_live.main(["--results", str(Path(tmp) / "none.json"), "--out", str(out)]), 2)
 
 
 if __name__ == "__main__":

@@ -23,9 +23,11 @@ interface EvidenceProps {
   text: string;
   context?: string;
   quotes?: string[];
+  title?: string;
+  sourceUrl?: string | null;
 }
 
-function Evidence({ filename, page, text, context, quotes = [] }: EvidenceProps) {
+function Evidence({ filename, page, text, context, quotes = [], title, sourceUrl }: EvidenceProps) {
   const parts = quotes.length ? highlight(text, quotes) : [{ text, mark: false }];
   const body = useRef<HTMLQuoteElement>(null);
   useEffect(() => {
@@ -40,7 +42,17 @@ function Evidence({ filename, page, text, context, quotes = [] }: EvidenceProps)
         <span className="ref-page">p. {page}</span>
       </figcaption>
       <div className="evidence-body">
-        <p className="ref-doc">{filename}</p>
+        <p className="ref-doc">
+          {title || filename}
+          {sourceUrl && (
+            <>
+              {" · "}
+              <a href={sourceUrl} target="_blank" rel="noopener noreferrer">
+                official source, p. {page}
+              </a>
+            </>
+          )}
+        </p>
         {context && <p className="ref-context">Stated elsewhere on this page: {context}</p>}
         <blockquote className="evidence-text" ref={body}>
           {parts.map((p, i) => (p.mark ? <mark key={i}>{p.text}</mark> : <span key={i}>{p.text}</span>))}
@@ -98,8 +110,16 @@ export function AnswerView({ exchange }: { exchange: Exchange }) {
 
           {result.status === "answered" &&
             groupByPassage(result.citations).map(({ citation: c, quotes }) => (
-              <Evidence key={c.chunk_id} filename={c.filename} page={c.page} text={c.passage} context={c.context} quotes={quotes} />
+              <Evidence key={c.chunk_id} filename={c.filename} page={c.page} text={c.passage} context={c.context} quotes={quotes}
+                title={c.title} sourceUrl={c.source_url} />
             ))}
+          {result.verification && result.status === "answered" && (
+            <p className="timing">
+              Verifier {result.verification.verifier_version}: {result.verification.citations_verified} of{" "}
+              {result.verification.citations_checked} citations and {result.verification.figures_verified} of{" "}
+              {result.verification.figures_checked} figures checked out
+            </p>
+          )}
           {result.status !== "answered" && result.status !== "not_found" && <PassageList passages={result.passages} />}
 
           <p className="timing">{(result.latency_ms / 1000).toFixed(1)} s</p>

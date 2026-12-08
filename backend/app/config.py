@@ -14,6 +14,10 @@ class Settings:
     gemini_model: str
     embedder: str           # "gemini" or "hashing"
     embedding_model: str
+    internal_api_key: str = ""   # when set, /api/* (except health) needs the X-Internal-Key header
+    release: str = ""            # deployed git commit, recorded in answers for the audit trail
+    strict_verify: bool = True   # VERIFY_MODE=strict (default; what paid answers need) or lenient
+    demo_fault_injection: bool = False  # DEMO_FAULT_INJECTION=1: honour the gateway's fault-injection demo flag
     max_upload_mb: int = 25
     max_pages: int = 600
     top_k: int = 10
@@ -23,6 +27,15 @@ class Settings:
         return bool(self.gemini_api_key and self.gemini_model)
 
 
+def database_url(url):
+    """Hosts such as Render hand out postgres:// or postgresql:// URLs; use the installed psycopg 3 driver."""
+    url = (url or "").strip()
+    for prefix in ("postgres://", "postgresql://"):
+        if url.startswith(prefix):
+            return "postgresql+psycopg://" + url[len(prefix):]
+    return url
+
+
 def load_settings(env=None):
     env = os.environ if env is None else env
     data_dir = Path(env.get("DATA_DIR") or ROOT / "data")
@@ -30,11 +43,18 @@ def load_settings(env=None):
     embedder = env.get("EMBEDDER", "").strip().lower() or ("gemini" if key else "hashing")
     if embedder not in {"gemini", "hashing"}:
         raise ValueError("EMBEDDER must be 'gemini' or 'hashing'.")
+    verify_mode = env.get("VERIFY_MODE", "").strip().lower() or "strict"
+    if verify_mode not in {"strict", "lenient"}:
+        raise ValueError("VERIFY_MODE must be 'strict' or 'lenient'.")
     return Settings(
-        database_url=env.get("DATABASE_URL") or f"sqlite:///{(data_dir / 'app.db').as_posix()}",
+        database_url=database_url(env.get("DATABASE_URL")) or f"sqlite:///{(data_dir / 'app.db').as_posix()}",
         data_dir=data_dir,
         gemini_api_key=key,
         gemini_model=env.get("GEMINI_MODEL", "").strip().removeprefix("models/"),
         embedder=embedder,
         embedding_model=env.get("GEMINI_EMBEDDING_MODEL", "gemini-embedding-001").strip().removeprefix("models/"),
+        internal_api_key=env.get("INTERNAL_API_KEY", "").strip(),
+        release=(env.get("RELEASE") or env.get("RENDER_GIT_COMMIT") or "").strip()[:40],
+        strict_verify=verify_mode == "strict",
+        demo_fault_injection=env.get("DEMO_FAULT_INJECTION", "").strip() == "1",
     )

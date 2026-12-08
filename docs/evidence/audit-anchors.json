@@ -1,0 +1,38 @@
+[
+  {
+    "gateway": "https://verifiedanswers-gateway.onrender.com",
+    "seq": 45,
+    "head": "e5e4ce2ee65b66421bb2216403aafb7e4573d9e86d3d6e65d939d58f0391182f",
+    "tx": "042aa5721b81220af6fbe61471f2c69d18ad1e3f95e99e99e3f78703bf9244c6",
+    "sender": "2z8naD6nBRhyKWaXTvk1xS68EbjEUyhgFWbkDFbWWjCmUKQH2U",
+    "anchored_at": "2026-12-07T15:29:47.179Z",
+    "note": "first checkpoint (before tonight's re-pin)"
+  },
+  {
+    "gateway": "https://verifiedanswers-gateway.onrender.com",
+    "seq": 66,
+    "head": "beeeafce2d8a98159ec175508a7d5cb29c2e95d853e41ad0273cf03c6194f3d8",
+    "tx": "6f37b6df33a151f15905f4caba7d53664737b5d20293b3d78e5e946d07dd0c28",
+    "sender": "2z8naD6nBRhyKWaXTvk1xS68EbjEUyhgFWbkDFbWWjCmUKQH2U",
+    "anchored_at": "2026-12-07T18:32:14.957Z",
+    "note": "after re-pin (card verifier quote-and-figure/3)"
+  },
+  {
+    "gateway": "https://verifiedanswers-gateway.onrender.com",
+    "seq": 86,
+    "head": "8c5cbedfd9d86a912811b114de8a8470aac062248b09c2149c129d37ffe9667e",
+    "tx": "c6c7a4716aafbc06298058e3fbb6232b417092968c4361eb2e26827b1badac21",
+    "sender": "2z8naD6nBRhyKWaXTvk1xS68EbjEUyhgFWbkDFbWWjCmUKQH2U",
+    "anchored_at": "2026-12-07T23:03:23.164Z",
+    "note": "after re-pin (card identity extension, buyer proofs required)"
+  },
+  {
+    "gateway": "https://verifiedanswers-gateway.onrender.com",
+    "seq": 98,
+    "head": "952c555a80042ed5d3137cc6450c9c1947ce3b0e8d606ce64ea70a67d75c8264",
+    "tx": "7ba9fb248c31d9f4d2f69aa3dddb3ba169ea99b4e88d69563820c319940fc48e",
+    "sender": "2z8naD6nBRhyKWaXTvk1xS68EbjEUyhgFWbkDFbWWjCmUKQH2U",
+    "anchored_at": "2026-12-08T04:13:09.124Z",
+    "note": "after re-pin (A2A endpoint, CIS-8 link)"
+  }
+]

@@ -1,10 +1,10 @@
 # Evaluation results
 
-Run on 2026-11-05. Retrieval: `hashing-v1`, top 6 passages. Answer model: `none (retrieval only)`.
+Run on 2026-12-06. Retrieval: `hashing-v1`, top 10 passages. Answer model: `none (retrieval only)`.
 
 | Measure | Result |
 | --- | --- |
-| Retrieval: evidence page among retrieved passages | 16 of 20 |
+| Retrieval: evidence page among retrieved passages | 17 of 20 |
 
 ## Per question
 
@@ -16,7 +16,7 @@ Run on 2026-11-05. Retrieval: `hashing-v1`, top 6 passages. Answer model: `none 
 | A04 | no_ai | miss | - | No Gemini key is set, so here are the most relevant passages instead of an answer. |
 | A05 | no_ai | hit | - | No Gemini key is set, so here are the most relevant passages instead of an answer. |
 | A06 | no_ai | hit | - | No Gemini key is set, so here are the most relevant passages instead of an answer. |
-| A07 | no_ai | miss | - | No Gemini key is set, so here are the most relevant passages instead of an answer. |
+| A07 | no_ai | hit | - | No Gemini key is set, so here are the most relevant passages instead of an answer. |
 | A08 | no_ai | hit | - | No Gemini key is set, so here are the most relevant passages instead of an answer. |
 | A09 | no_ai | hit | - | No Gemini key is set, so here are the most relevant passages instead of an answer. |
 | A10 | no_ai | hit | - | No Gemini key is set, so here are the most relevant passages instead of an answer. |

@@ -1,0 +1,146 @@
+# Render Blueprint for VerifiedAnswers on Concordium testnet.
+# New > Blueprint > pick this repo and the concordium-hackathon branch. Render asks for every
+# `sync: false` value; secrets never live in the repo. See docs/TESTNET-SETUP.md for the full order.
+#
+# Plans: the three web services run on free during the build. Free web services sleep after 15 minutes and take
+# ~50 s to wake, so the buyer (npm run demo / npm run ask) first calls /health on the gateway, engine and
+# facilitator and waits for all three before it requests the 402 and signs a payment, and the gateway
+# gives the engine and the facilitator 90 s (ENGINE_TIMEOUT_MS, FACILITATOR_TIMEOUT_MS) to answer.
+# Before recording and submission, move the three services to starter, and back to free after judging:
+# see "Switching plans" in docs/TESTNET-SETUP.md.
+#
+# The database is paid: Render allows one free Postgres per workspace and ours is already used.
+# 0.1c-256mb is the smallest paid plan ($6/month, prorated); a 1 GB disk ($0.30/month) holds the index
+# and the audit log. Delete it after judging (11 December): see docs/TESTNET-SETUP.md.
+
+databases:
+  - name: verifiedanswers-db
+    plan: 0.1c-256mb                   # smallest paid plan; the workspace's one free Postgres is taken
+    diskSizeGB: 1                      # 1 or a multiple of 5; the plan's default is 15 GB at $0.30/GB a month
+    databaseName: verifiedanswers
+    user: verifiedanswers
+
+services:
+  # The existing Python engine: retrieval, Gemini answer, quote-and-figure verifier.
+  - type: web
+    name: verifiedanswers-engine
+    runtime: python
+    plan: free
+    buildCommand: pip install -r backend/requirements.txt
+    startCommand: python backend/seed.py && uvicorn app.main:create_app --factory --app-dir backend --host 0.0.0.0 --port $PORT
+    healthCheckPath: /api/health
+    envVars:
+      - key: PYTHON_VERSION
+        value: 3.12.8
+      - key: DATABASE_URL
+        fromDatabase:
+          name: verifiedanswers-db
+          property: connectionString
+      - key: DATA_DIR
+        value: /tmp/va-data
+      - key: GEMINI_API_KEY
+        sync: false
+      - key: GEMINI_MODEL
+        value: gemini-3.5-flash-lite
+      - key: EMBEDDER                  # pinned: without it, a set GEMINI_API_KEY switches to gemini embeddings
+        value: hashing                 # and every stored hashing vector drops out of the index
+      - key: INTERNAL_API_KEY          # shared with the gateway; the engine refuses everyone else
+        generateValue: true
+      - key: DEMO_FAULT_INJECTION      # "1" only for the labelled fault-injection demo (also on the gateway); unset = off
+        sync: false
+
+  # Self-hosted x402 facilitator: verifies payments, sponsors fees, submits to Concordium.
+  - type: web
+    name: verifiedanswers-facilitator
+    runtime: node
+    plan: free
+    rootDir: facilitator
+    buildCommand: npm ci && npm run build
+    startCommand: npm start
+    healthCheckPath: /health
+    envVars:
+      - key: NODE_VERSION
+        value: "22"
+      - key: CCD_FACILITATOR_ADDRESS   # the sponsor account (third account, funded from the faucet)
+        sync: false
+      - key: CCD_FACILITATOR_PRIVATE_KEY
+        sync: false
+      - key: SELLER_ADDRESS            # only payments to this account are sponsored
+        sync: false
+      - key: FACILITATOR_TOKEN         # shared with the gateway
+        generateValue: true
+      - key: MAX_AMOUNT_MICROCCD
+        value: "1000000"
+
+  # The seller agent: x402 paid route, agent card, audit log.
+  - type: web
+    name: verifiedanswers-gateway
+    runtime: node
+    plan: free
+    rootDir: gateway
+    # The buyer is compiled too: the public "Try it" page (GET /try) runs it with plain node (buyer/dist/src/try-run.js).
+    buildCommand: npm ci && npm run build && npm ci --prefix ../buyer && npm run build --prefix ../buyer
+    startCommand: npm start
+    healthCheckPath: /health
+    envVars:
+      - key: NODE_VERSION
+        value: "22"
+      - key: PUBLIC_URL                # this service's own URL, e.g. https://verifiedanswers-gateway.onrender.com
+        sync: false
+      - key: ENGINE_URL                # e.g. https://verifiedanswers-engine.onrender.com
+        sync: false
+      - key: FACILITATOR_URL           # e.g. https://verifiedanswers-facilitator.onrender.com
+        sync: false
+      - key: SELLER_ADDRESS            # receives payments; owner and agentWallet of the registered agent
+        sync: false
+      - key: INTERNAL_API_KEY
+        fromService:
+          type: web
+          name: verifiedanswers-engine
+          envVarKey: INTERNAL_API_KEY
+      - key: FACILITATOR_TOKEN
+        fromService:
+          type: web
+          name: verifiedanswers-facilitator
+          envVarKey: FACILITATOR_TOKEN
+      - key: DATABASE_URL
+        fromDatabase:
+          name: verifiedanswers-db
+          property: connectionString
+      - key: PRICE_AMOUNT              # microCCD per verified answer (0.05 CCD)
+        value: "50000"
+      - key: PRICE_ASSET
+        value: CCD
+      - key: AGENT_ID                  # set after `npm run register`
+        sync: false
+      - key: AGENT_TOKEN_ADDRESS       # set after `npm run register`
+        sync: false
+      - key: DEMO_BUYER_ADDRESS        # the demo buyer's account: its audit records are public demo data
+        sync: false
+      - key: ADMIN_TOKEN               # operator token that opens every audit record (secret; leave empty to disable)
+        sync: false
+      - key: DEMO_FAULT_INJECTION      # "1" only for the labelled fault-injection demo (also on the engine); unset = off
+        sync: false
+      # The public "Try it" page (GET /try): a server-side demo buyer pays this gateway's public /ask. Both unset = page off.
+      - key: TRY_BUYER_ADDRESS         # must equal DEMO_BUYER_ADDRESS (its records are public demo data)
+        sync: false
+      - key: TRY_BUYER_PRIVATE_KEY     # that account's key (secret; only ever passed to the demo buyer's process)
+        sync: false
+      - key: TRY_RUNS_PER_HOUR         # global cap, one run at a time
+        value: "20"
+      - key: TRY_MIN_BALANCE_CCD       # below this the page shows "demo paused"
+        value: "5"
+      # Zero-knowledge identity proofs (GET /prove; identity.ts). Facts the proofs must show: "adult" (the default; the
+      # seller's test identity has no ID-document expiry date) or "adult,id-document-valid" for an identity that has one.
+      # The committed seller proof (gateway/concordium-proof.json) is adult-only. /try passes this to its buyer.
+      - key: PROOF_FACTS
+        value: "adult"
+      # "1": every paid request must carry the buyer's zero-knowledge identity proof (x402 extension
+      # concordium-buyer-proof), checked before the facilitator verifies or settles; refused buyers pay nothing.
+      # On: the demo buyer's proof is committed (buyer/proofs/demo-buyer.json); /try and npm run demo attach it.
+      # Set "0" if that file is removed, or every /try run and demo payment is refused.
+      - key: REQUIRE_BUYER_PROOF
+        value: "1"
+      # Audit-head anchoring runs off the gateway: the owner runs `npm run audit:anchor` at checkpoints with the seller
+      # key on their own machine. Never set SELLER_PRIVATE_KEY here (it controls the registry entry). The periodic job
+      # (AUDIT_ANCHOR_INTERVAL_MINUTES + a dedicated ANCHOR_ADDRESS / ANCHOR_PRIVATE_KEY) is for production and stays unset.
