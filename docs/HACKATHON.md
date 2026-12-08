@@ -170,7 +170,7 @@ All on Concordium testnet. The [README](../README.md#live-links-testnet) has the
   - Run a second facilitator for redundancy.
 - **Audit.**
   - Keep records for at least 6 months (Art. 19) with daily off-site backups.
-  - Anchor the chain head on chain periodically: CIS-8004 `setMetadata` on the agent with key `auditHead`, so anyone can prove the log was not rewritten.
+  - Anchor the chain head on chain on a schedule. Today the owner anchors it at checkpoints with a Concordium `RegisterData` transaction (`npm run audit:anchor`, listed in `docs/evidence/audit-anchors.json`), so anyone can prove the log was not rewritten. In production a dedicated anchoring account runs it periodically (`AUDIT_ANCHOR_INTERVAL_MINUTES`).
   - Add a per-buyer export.
 - **Business.** Per-answer pricing for agent builders in finance (analyst copilots, compliance bots) who need figures they can cite. The pay-on-verify guarantee is the selling point. The corpus grows by upload; each customer corpus would get its own registered agent and card.
 
