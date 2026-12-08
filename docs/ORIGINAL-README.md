@@ -43,12 +43,12 @@ handover, is in the [implementation playbook](implementation-playbook.md).
 ```
 PDF ─> text by page ─> passages (never cross a page) ─> embeddings ─> FAISS
                                                                         │
-question ─> embedding ─> top 6 passages ─> Gemini: answer + exact quotes (JSON)
+question ─> embedding ─> top 10 passages ─> Gemini: answer + exact quotes (JSON)
                                                         │
                                        verify: quote is in its passage?
-                                               every figure is in a cited passage?
+                                               every figure is in a cited quote?
                                                         │
-                       answered with highlighted source  /  withheld with reason  /  not found
+             answered with highlighted source  /  withheld with reason  /  not found  /  error
 ```
 
 | Outcome | When | What you see |
@@ -57,6 +57,7 @@ question ─> embedding ─> top 6 passages ─> Gemini: answer + exact quotes (
 | Answer withheld | A quote isn't in the passage, a figure isn't in the source, or a citation points nowhere | The reason, and the passages so you can read them yourself |
 | Not in these documents | The model reports the passages don't contain the answer | Exactly that |
 | Relevant passages | No Gemini key is set | The most relevant passages, no generated answer |
+| Could not answer (`error`) | Gemini could not be reached, or returned something unusable | The reason, and the passages; the question goes to the review queue |
 
 ## Evaluation
 
@@ -67,7 +68,7 @@ documents, which I checked by searching all 410 pages.
 
 | Measure | Result |
 | --- | --- |
-| Retrieval, offline keyword search: evidence page in the top 6 passages | **16 of 20** ([results](../evaluation/results/retrieval-hashing.md)) |
+| Retrieval, offline keyword search: evidence page in the top 10 passages | **17 of 20** ([results](../evaluation/results/retrieval-hashing.md)) |
 | Retrieval, Gemini embeddings | Run `python evaluation/run_eval.py --answers` |
 | Answer accuracy, citation accuracy, unanswerable questions declined | Run `python evaluation/run_eval.py --answers` |
 
@@ -76,7 +77,7 @@ The full run needs a Gemini key and writes its results to `evaluation/results/`.
 ### Go-live gate
 
 ```
-python evaluation/go_live.py
+python evaluation/go_live.py --results evaluation/results/answers-hashing.json
 ```
 
 The gate compares an evaluation run with the criteria in
@@ -84,17 +85,17 @@ The gate compares an evaluation run with the criteria in
 80% answer accuracy, at least 85% citation accuracy). It writes a GO, NO-GO or NOT READY decision, with
 a sign-off line, to `evaluation/results/go-live.md`.
 
-By default it reads the results of the full run with Gemini embeddings (`answers-gemini.json`). That
-file isn't in the repository yet, so on a fresh clone the decision is NOT READY. The same goes for
-the offline run on its own. The only run with answers that I have recorded used the offline retrieval,
-and the gate says NO-GO on it: answer accuracy and citation accuracy are both below their targets. The
-table is in `evaluation/results/go-live.md`. So the gate has not given a GO.
+With no `--results`, it reads the results of the full run with Gemini embeddings (`answers-gemini.json`).
+That file isn't in the repository yet, so on a fresh clone the gate refuses to run and writes nothing. A
+retrieval-only run gives NOT READY. The only run with answers that I have recorded used the offline
+retrieval, and the gate says **NO-GO** on it: answer accuracy and citation accuracy are both below their
+targets. The table is in `evaluation/results/go-live.md`. So the gate has not given a GO.
 
 ## After go-live: review queue and usage
 
 | Endpoint | Purpose |
 | --- | --- |
-| `GET /api/review-queue` | Withheld and not-found answers no one has reviewed yet |
+| `GET /api/review-queue` | Withheld, not-found and error outcomes no one has reviewed yet |
 | `POST /api/reviews/{question_id}` | Record a reviewer's decision: `confirmed_gap`, `answer_found`, `retrieval_miss`, `document_missing` or `other` |
 | `GET /api/usage` | Questions asked, share answered, withheld and not found, median latency, reviews outstanding |
 

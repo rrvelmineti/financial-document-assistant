@@ -29,11 +29,37 @@ sys.path.insert(0, str(ROOT / "backend"))
 from app.answer import answer_question  # noqa: E402
 from app.config import load_settings  # noqa: E402
 from app.embeddings import make_embedder  # noqa: E402
+from app.gemini import AIError  # noqa: E402
 from app.store import Store  # noqa: E402
 
 QUESTIONS = ROOT / "evaluation" / "questions.json"
 DOCUMENTS = ROOT / "documents"
 RESULTS = ROOT / "evaluation" / "results"
+
+# A Gemini outage is not a wrong answer. The engine already retries once inside one request; the evaluation has
+# no user waiting, so it retries a question up to RETRIES more times on a rate limit (429), server error (5xx)
+# or timeout, waiting BACKOFF_S * 2^attempt seconds. A run that still errors reports it under "errors".
+RETRIES = 3
+BACKOFF_S = 10.0
+TRANSIENT = re.compile(r"HTTP (?:429|5\d\d)\b|could not be reached")
+sleep = time.sleep          # tests replace this
+
+
+def answer_with_retry(question, store, settings, answer=answer_question):
+    """answer_question, tried again with backoff while it fails with a transient Gemini error."""
+    for attempt in range(RETRIES + 1):
+        try:
+            result = answer(question, store, settings)
+            failure = (result.get("reason") or "") if result["status"] == "error" else None
+        except AIError as exc:                       # embedding the question failed
+            if attempt == RETRIES or not TRANSIENT.search(str(exc)):
+                raise
+            result, failure = None, str(exc)
+        if failure is None or attempt == RETRIES or not TRANSIENT.search(failure):
+            return result
+        wait = BACKOFF_S * 2 ** attempt
+        print(f"    transient failure ({failure[:80]}); retrying in {wait:.0f}s")
+        sleep(wait)
 
 
 def norm(text):
@@ -87,6 +113,7 @@ def summarise(rows, embedder, model, k):
             "answerable_said_not_found": sum(r["status"] == "not_found" for r in a),
             "not_found_correct": sum(r["not_found_correct"] for r in u),
             "false_answers_on_unanswerable": sum(r["false_answer_shown"] for r in u),
+            "errors": sum(r["status"] == "error" for r in rows),
         })
     return s
 
@@ -105,6 +132,7 @@ def write_report(summary, rows, path):
             f"| Answerable questions wrongly said not found | {summary['answerable_said_not_found']} |",
             f"| Unanswerable questions correctly said not found | {summary['not_found_correct']} of {summary['unanswerable']} |",
             f"| False answers shown on unanswerable questions | {summary['false_answers_on_unanswerable']} |",
+            f"| Questions that ended in a Gemini error after retries | {summary.get('errors', 0)} |",
         ]
     lines += ["", "## Per question", "", "| ID | Status | Correct | Cited pages | Notes |", "| --- | --- | --- | --- | --- |"]
     for r in rows:
@@ -135,7 +163,7 @@ def main(argv=None):
             settings = load_settings({"DATA_DIR": tmp, "EMBEDDER": embedder})      # retrieval only: no AI calls
         rows = []
         for q in questions:
-            result = answer_question(q["question"], store, settings)
+            result = answer_with_retry(q["question"], store, settings)
             rows.append(grade(q, result))
             mark = {True: "ok", False: "--", None: "  "}[rows[-1].get("answer_correct", rows[-1].get("not_found_correct"))
                                                            if args.answers else rows[-1]["retrieval_hit"]]

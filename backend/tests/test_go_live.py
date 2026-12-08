@@ -71,10 +71,24 @@ class GoLiveTests(unittest.TestCase):
         self.assertTrue(touched)
         self.assertFalse([p for p in touched if committed in p.parents], "a test read or wrote evaluation/results/")
 
-    def test_a_missing_results_file_is_not_ready(self):
-        with tempfile.TemporaryDirectory() as tmp:
+    def test_a_missing_results_file_is_refused_and_nothing_is_written(self):
+        with tempfile.TemporaryDirectory() as tmp, mock.patch("sys.stderr") as stderr:
             out = Path(tmp) / "go-live.md"
             self.assertEqual(go_live.main(["--results", str(Path(tmp) / "none.json"), "--out", str(out)]), 2)
+            self.assertFalse(out.exists())
+        self.assertIn("no evaluation results", "".join(c.args[0] for c in stderr.write.call_args_list))
+
+    def test_the_default_run_does_not_replace_a_recorded_decision(self):
+        """Known issue 5: the default answers-gemini.json does not exist, and running the gate with no arguments
+        overwrote the committed NO-GO go-live.md with NOT READY."""
+        with tempfile.TemporaryDirectory() as tmp, mock.patch("sys.stderr"):
+            results = Path(tmp)
+            recorded = results / "go-live.md"
+            recorded.write_text("**Decision: NO-GO**")
+            with mock.patch.object(go_live, "RESULTS", results), \
+                    mock.patch.object(go_live, "DEFAULT_RUN", results / "answers-gemini.json"):
+                self.assertEqual(go_live.main([]), 2)
+            self.assertEqual(recorded.read_text(), "**Decision: NO-GO**")
 
 
 if __name__ == "__main__":
