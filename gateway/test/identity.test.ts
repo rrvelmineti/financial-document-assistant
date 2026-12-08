@@ -5,8 +5,8 @@ import { resolve } from "node:path";
 import { describe, expect, it } from "vitest";
 import { getAccountAddress } from "@concordium/web-sdk";
 import {
-  accountOfInitialCredential, adultDobUpper, buyerBinding, buyerChallenge, factsProved, identityStatements, parseFacts, sellerBinding,
-  sellerChallenge, verifyProof,
+  accountOfInitialCredential, adultDobUpper, buyerBinding, buyerChallenge, DEFAULT_SANCTIONED, factsProved, identityStatements, parseCountries,
+  parseFacts, sellerBinding, sellerChallenge, verifyProof,
 } from "../src/identity.js";
 import { LIVE_BUYER, LIVE_ORIGIN, LIVE_PAY_TO, realBuyerProof, realSellerProof, recordedVerifier } from "./fixtures/identity/real.js";
 import { ACCOUNT, buyerProof, CRED_ID, fakeVerifier, NETWORK, ORIGIN, OTHER_ACCOUNT, OTHER_CRED_ID, sellerProof, TODAY } from "./fixtures/identity/synthetic.js";
@@ -195,5 +195,43 @@ describe("the real buyer proof (buyer/proofs/demo-buyer.json, made on /prove)", 
       expect(r.ok).toBe(false);
       expect(r.reason).toMatch(reason);
     }
+  });
+});
+
+describe("not-sanctioned: nationality and residence outside a sanctioned-country list (non-membership proofs)", () => {
+  it("asks for one non-membership statement per attribute, revealing nothing", () => {
+    const [cred] = identityStatements(["adult", "not-sanctioned"], TODAY);
+    expect(cred.statement.slice(1)).toEqual([
+      { type: "AttributeNotInSet", attributeTag: "nationality", set: DEFAULT_SANCTIONED },
+      { type: "AttributeNotInSet", attributeTag: "countryOfResidence", set: DEFAULT_SANCTIONED },
+    ]);
+    expect(parseFacts("adult,not-sanctioned")).toEqual(["adult", "not-sanctioned"]);
+  });
+
+  it("holds only when both attributes exclude every country on the checker's list (a larger list is fine)", () => {
+    const statements = (set: string[], tags = ["nationality", "countryOfResidence"]) =>
+      tags.map((attributeTag) => ({ type: "AttributeNotInSet", attributeTag, set }));
+    expect(factsProved(statements(["KP", "IR"]), TODAY, ["IR", "KP"]).facts).toEqual(["not-sanctioned"]);
+    expect(factsProved(statements(["KP", "IR", "SY"]), TODAY, ["IR", "KP"]).facts).toEqual(["not-sanctioned"]);
+    expect(factsProved(statements(["KP"]), TODAY, ["IR", "KP"]).facts).toEqual([]);            // IR missing
+    expect(factsProved(statements(["KP", "IR"], ["nationality"]), TODAY, ["IR", "KP"]).facts).toEqual([]); // residence not proved
+    expect(factsProved(statements(["kp", "ir"]), TODAY, ["IR", "KP"]).facts).toEqual(["not-sanctioned"]);
+  });
+
+  it("verifies a buyer proof of it, and refuses a proof without it or with a shorter list", async () => {
+    const v = fakeVerifier();
+    const base = { role: "buyer" as const, network: NETWORK, account: ACCOUNT, facts: ["adult", "not-sanctioned"] as ("adult" | "not-sanctioned")[], today: TODAY, fetchImpl: v.fetchImpl };
+    expect(await verifyProof(buyerProof({ facts: ["adult", "not-sanctioned"] }), base)).toMatchObject({ ok: true, facts: ["adult", "not-sanctioned"] });
+    const without = await verifyProof(buyerProof({ facts: ["adult"] }), base);
+    expect(without.ok).toBe(false);
+    expect(without.reason).toMatch(/does not prove not-sanctioned .*outside BY, CU, IR, KP, RU, SY/);
+    const stricter = await verifyProof(buyerProof({ facts: ["adult", "not-sanctioned"] }), { ...base, sanctioned: [...DEFAULT_SANCTIONED, "VE"] });
+    expect(stricter.ok).toBe(false);
+  });
+
+  it("parses SANCTIONED_COUNTRIES", () => {
+    expect(parseCountries(undefined)).toEqual(DEFAULT_SANCTIONED);
+    expect(parseCountries(" kp, ir ,KP")).toEqual(["IR", "KP"]);
+    expect(() => parseCountries("KPR")).toThrow(/ISO 3166-1 alpha-2/);
   });
 });

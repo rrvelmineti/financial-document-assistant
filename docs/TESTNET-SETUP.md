@@ -196,6 +196,20 @@ make new proofs. If step 5 then fails with *The wallet could not make the proof*
 Click **Make an adult-only proof instead** and keep `PROOF_FACTS=adult`. With the ID-document fact, the proof's
 `validTo` is the date that fact runs out; make new proofs before then.
 
+**Switching to the sanctions fact (`not-sanctioned`).** It proves, with non-membership proofs, that the identity's
+nationality and country of residence are both outside a list of sanctioned countries (`SANCTIONED_COUNTRIES`, default
+`BY,CU,IR,KP,RU,SY`, a demonstration list, not legal advice). Nothing is revealed. Do it in this order, so the live
+demo is never refused:
+1. Deploy the code. Leave `PROOF_FACTS=adult` for now.
+2. Open `<gateway>/prove?facts=adult,not-sanctioned` in Chrome with the Concordium Wallet for Web. Make the **seller**
+   proof with the seller account and the **buyer** proof with the demo buyer account (steps 1 to 6 above). If the wallet
+   cannot make it, the test identity probably lacks a nationality or country of residence; keep `PROOF_FACTS=adult`.
+3. Commit them as `gateway/concordium-proof.json` and `buyer/proofs/demo-buyer.json`, and push.
+4. Set `PROOF_FACTS=adult,not-sanctioned` on the gateway (Render) and for the buyer (your shell), then redeploy. A
+   proof made with a longer list than the checker's still passes; one missing a listed country does not.
+5. Run `npm run make-card` and `npm run pin`: the card's identity extension now names the facts and the list, so its
+   hash changes. Then `npm run check-badge`.
+
 **Requiring the buyer's proof.** With `REQUIRE_BUYER_PROOF=1` on the gateway (the code's default is `0`; the live
 gateway sets `1` in `render.yaml`):
 - every 402, and the MCP tool's PaymentRequired, declares `extensions["concordium-buyer-proof"]` with the facts

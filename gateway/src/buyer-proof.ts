@@ -17,7 +17,7 @@ import type { PaymentPayload } from "@x402/core/types";
 import type { AuditRecord, AuditStore, BuyerProofOutcome } from "./audit.js";
 import { auditBase, emptyResult, payerOf, paymentFields, QUESTION_MAX, type Transport } from "./ask.js";
 import type { Config } from "./config.js";
-import { BUYER_PROOF_EXTENSION, BUYER_PROOF_TYPE, type ProofFile, TESTNET_ISSUERS, verifierCache, verifyProof } from "./identity.js";
+import { BUYER_PROOF_EXTENSION, BUYER_PROOF_TYPE, DEFAULT_SANCTIONED, type ProofFile, TESTNET_ISSUERS, verifierCache, verifyProof } from "./identity.js";
 
 export const BUYER_PROOF_REQUIRED = "buyer_proof_required";
 export const BUYER_PROOF_INVALID = "buyer_proof_invalid";
@@ -30,6 +30,7 @@ export function buyerProofDeclaration(config: Config) {
       required: true,
       type: BUYER_PROOF_TYPE,
       facts: config.proofFacts,
+      ...(config.proofFacts.includes("not-sanctioned") ? { sanctioned_countries: config.sanctionedCountries ?? DEFAULT_SANCTIONED } : {}),
       binding: "account",
       challenge: `sha256("concordium-x402-buyer-proof:v1|${config.network}|<account>")`,
       network: config.network,
@@ -126,7 +127,7 @@ export function buyerProofGate({ config, audit, verifierFetch = fetch, now = () 
     if (!proof) return refuse(transport, ctx, "missing", `this gateway requires a zero-knowledge identity proof (${config.proofFacts.join(", ")}) in the ${BUYER_PROOF_EXTENSION} extension`);
     if (!payer) return refuse(transport, ctx, "invalid", "the payment names no paying account");
     const r = await verifyProof(proof, {
-      role: "buyer", network: config.network, account: payer, facts: config.proofFacts, today: now(), verifierUrl: config.verifierUrl, fetchImpl: verifierFetch, cache,
+      role: "buyer", network: config.network, account: payer, facts: config.proofFacts, today: now(), verifierUrl: config.verifierUrl, fetchImpl: verifierFetch, cache, sanctioned: config.sanctionedCountries,
     });
     if (!r.ok) return refuse(transport, ctx, "invalid", r.reason);
     const t = Date.now();

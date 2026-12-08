@@ -2,10 +2,12 @@
  * Concordium zero-knowledge identity proofs for x402 (seller and buyer side).
  *
  * A proof is a Concordium verifiable presentation (Web3 ID, V0) made by the Concordium Wallet for Web on our
- * /prove page. It proves facts about the identity behind ONE account credential through range proofs only, so no
- * attribute is revealed:
+ * /prove page. It proves facts about the identity behind ONE account credential through range and non-membership
+ * proofs only, so no attribute is revealed:
  *   adult               dob in [18000101, today - 18 years + 1 day)      (the SDK's addMinimumAge)
  *   id-document-valid   idDocExpiresAt in [proof day + 90 days, 99990101)
+ *   not-sanctioned      nationality and countryOfResidence each NOT in a list of sanctioned countries
+ *                       (non-membership proofs; the list is SANCTIONED_COUNTRIES, default DEFAULT_SANCTIONED)
  *
  * The challenge binds the proof to its use (names from x402 issue #4182):
  *   seller  sha256("concordium-x402-seller-proof:v1|<network>|<origin>|<payTo>")
@@ -26,10 +28,25 @@
 import { createHash } from "node:crypto";
 import { AccountAddress } from "@concordium/web-sdk";
 
-export const IDENTITY_FACTS = ["adult", "id-document-valid"] as const;
+export const IDENTITY_FACTS = ["adult", "id-document-valid", "not-sanctioned"] as const;
 export type Fact = (typeof IDENTITY_FACTS)[number];
 /** The default: adult only. The seller's test identity has no ID-document expiry date; PROOF_FACTS=adult,id-document-valid adds it. */
 export const DEFAULT_FACTS: Fact[] = ["adult"];
+
+/**
+ * not-sanctioned: ISO 3166-1 alpha-2 codes a buyer or seller must be neither a national nor a resident of. A
+ * demonstration list of countries under broad EU, UK, UN or US sanctions programmes, not legal advice: an operator
+ * sets its own with SANCTIONED_COUNTRIES. A proof passes when its excluded set contains every code of the checker's list.
+ */
+export const DEFAULT_SANCTIONED = ["BY", "CU", "IR", "KP", "RU", "SY"];
+
+/** "kp, ir" -> ["IR", "KP"]; unset/empty -> the default. Throws on anything but two-letter codes. */
+export function parseCountries(raw: string | undefined, name = "SANCTIONED_COUNTRIES"): string[] {
+  const parts = (raw ?? "").split(",").map((s) => s.trim().toUpperCase()).filter(Boolean);
+  if (parts.length === 0) return [...DEFAULT_SANCTIONED];
+  for (const p of parts) if (!/^[A-Z]{2}$/.test(p)) throw new Error(`${name}: "${p}" is not an ISO 3166-1 alpha-2 country code.`);
+  return [...new Set(parts)].sort();
+}
 
 /** Concordium's hosted Web3 ID verifier on testnet (concordium-web3id/services/web3id-verifier). */
 export const DEFAULT_VERIFIER_URL = "https://web3id-verifier.testnet.concordium.com/v0/verify";
@@ -102,11 +119,13 @@ export interface CredentialStatement {
 }
 
 /** The statements /prove asks the wallet for: range proofs only, nothing revealed. */
-export function identityStatements(facts: Fact[], today: Date, expiryDays = ID_EXPIRY_DAYS): CredentialStatement[] {
+export function identityStatements(facts: Fact[], today: Date, expiryDays = ID_EXPIRY_DAYS, sanctioned: string[] = DEFAULT_SANCTIONED): CredentialStatement[] {
   const statement: AtomicStatement[] = [];
   if (facts.includes("adult")) statement.push({ type: "AttributeInRange", attributeTag: "dob", lower: "18000101", upper: adultDobUpper(today) });
   if (facts.includes("id-document-valid"))
     statement.push({ type: "AttributeInRange", attributeTag: "idDocExpiresAt", lower: ymd(addDays(today, expiryDays)), upper: "99990101" });
+  if (facts.includes("not-sanctioned"))
+    for (const attributeTag of SANCTION_ATTRIBUTES) statement.push({ type: "AttributeNotInSet", attributeTag, set: [...sanctioned].sort() });
   if (statement.length === 0) throw new Error("No facts to prove.");
   return [{ idQualifier: { type: "cred", issuers: [...TESTNET_ISSUERS] }, statement }];
 }
@@ -116,8 +135,11 @@ export function proofValidTo(facts: Fact[], today: Date, expiryDays = ID_EXPIRY_
   return facts.includes("id-document-valid") ? isoDay(ymd(addDays(today, expiryDays))) : null;
 }
 
-/** Which facts these statements prove as of `today`, and until when the ID-document fact holds. */
-export function factsProved(statements: AtomicStatement[], today: Date): { facts: Fact[]; validTo: string | null } {
+/** not-sanctioned is proved by one non-membership statement for each of these attributes. */
+export const SANCTION_ATTRIBUTES = ["nationality", "countryOfResidence"] as const;
+
+/** Which facts these statements prove as of `today` (against `sanctioned`), and until when the ID-document fact holds. */
+export function factsProved(statements: AtomicStatement[], today: Date, sanctioned: string[] = DEFAULT_SANCTIONED): { facts: Fact[]; validTo: string | null } {
   const facts: Fact[] = [];
   let validTo: string | null = null;
   const dateLike = (s: unknown): s is string => typeof s === "string" && /^\d{8}$/.test(s);
@@ -131,6 +153,10 @@ export function factsProved(statements: AtomicStatement[], today: Date): { facts
       validTo = isoDay(s.lower);
     }
   }
+  // nationality and countryOfResidence each outside a set that contains every sanctioned country.
+  const excludes = (tag: string) => statements.some((s) => s?.type === "AttributeNotInSet" && s.attributeTag === tag && Array.isArray(s.set)
+    && sanctioned.every((c) => s.set!.map((x) => String(x).toUpperCase()).includes(c)));
+  if (SANCTION_ATTRIBUTES.every(excludes)) facts.push("not-sanctioned");
   return { facts: IDENTITY_FACTS.filter((f) => facts.includes(f)), validTo };
 }
 
@@ -204,6 +230,8 @@ export interface VerifyOptions {
   verifierUrl?: string;
   fetchImpl?: typeof fetch;
   timeoutMs?: number;
+  /** not-sanctioned: the countries the proof must exclude (default DEFAULT_SANCTIONED). */
+  sanctioned?: string[];
   /** Reuse the hosted verifier's answer for a proof it already accepted (see verifierCache). */
   cache?: VerifierCache;
   /** Optional lookup for credentials that are not the account's first (gRPC getAccountInfo by credential id). */
@@ -298,11 +326,11 @@ export async function verifyProof(file: unknown, o: VerifyOptions): Promise<Proo
 
   const statements = Array.isArray(vc.credentialSubject?.statement) ? vc.credentialSubject.statement : [];
   const reveals = statements.filter((s) => s?.type === "RevealAttribute").map((s) => s.attributeTag);
-  const proved = factsProved(statements, today);
+  const proved = factsProved(statements, today, o.sanctioned);
   const missing = o.facts.filter((f) => !proved.facts.includes(f));
   add("facts", missing.length === 0 && reveals.length === 0,
     reveals.length ? `reveals ${reveals.join(", ")} (only range and membership proofs are accepted)`
-      : missing.length ? `does not prove ${missing.join(", ")} as of ${isoDay(ymd(today))}${missing.includes("id-document-valid") ? " (ID-document proof missing or past its date)" : ""}`
+      : missing.length ? `does not prove ${missing.join(", ")} as of ${isoDay(ymd(today))}${missing.includes("id-document-valid") ? " (ID-document proof missing or past its date)" : ""}${missing.includes("not-sanctioned") ? ` (nationality and country of residence must each be proved outside ${(o.sanctioned ?? DEFAULT_SANCTIONED).join(", ")})` : ""}`
         : `${proved.facts.join(", ")}${proved.validTo ? `; ID document valid until at least ${proved.validTo}` : ""}; nothing revealed`);
 
   if (checks.some((c) => !c.ok)) return result({ facts: proved.facts, issuer, validTo: proved.validTo });

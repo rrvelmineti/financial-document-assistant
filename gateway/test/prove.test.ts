@@ -61,6 +61,17 @@ describe("GET /prove", () => {
     for (const path of ["/", "/health", "/prove.js", "/prove/helpers.js", "/prove/request?role=seller", "/try.js"]) expect(await cspOf(path), path).toBeNull();
   });
 
+  it("?facts= asks for other facts than the gateway requires, such as not-sanctioned; an unknown fact is refused", async () => {
+    const html = await (await fetch(`${base}/prove?facts=adult,not-sanctioned`)).text();
+    expect(html).toContain('data-facts="adult,not-sanctioned"');
+    expect(html).toContain("neither a national nor a resident of BY, CU, IR, KP, RU, SY");
+    const req = await (await fetch(`${base}/prove/request?role=seller&facts=adult,not-sanctioned`)).json();
+    expect(req.statements[0].statement.map((s: { type: string; attributeTag: string }) => `${s.type}:${s.attributeTag}`)).toEqual([
+      "AttributeInRange:dob", "AttributeNotInSet:nationality", "AttributeNotInSet:countryOfResidence",
+    ]);
+    expect((await fetch(`${base}/prove?facts=rich`)).status).toBe(400);
+  });
+
   it("waits up to 5 seconds for the wallet and offers Retry detection", async () => {
     const html = await (await fetch(`${base}/prove`)).text();
     expect(html).toContain('<button type="button" id="redetect" class="alt" hidden>Retry detection</button>');

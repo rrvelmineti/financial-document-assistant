@@ -121,6 +121,14 @@ describe("the 402 declares the requirement", () => {
     });
   });
 
+  it("names the sanctioned-country list only when not-sanctioned is required", () => {
+    const info = (c: Config) => (buyerProofExtensions(c)?.[BUYER_PROOF_EXTENSION] as { info: Record<string, unknown> }).info;
+    expect(info(baseConfig)).not.toHaveProperty("sanctioned_countries");
+    expect(info({ ...baseConfig, proofFacts: ["adult", "not-sanctioned"], sanctionedCountries: ["IR", "KP"] })).toMatchObject({
+      facts: ["adult", "not-sanctioned"], sanctioned_countries: ["IR", "KP"],
+    });
+  });
+
   it("not at all when REQUIRE_BUYER_PROOF is off", () => {
     expect(buyerProofExtensions({ ...baseConfig, requireBuyerProof: false })).toBeUndefined();
     expect(Object.keys(buyerProofExtensions(baseConfig)!)).toEqual([BUYER_PROOF_EXTENSION]);

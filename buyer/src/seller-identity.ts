@@ -8,7 +8,7 @@
  *
  * Env: PROOF_FACTS (default adult; adult,id-document-valid also requires a valid ID document), CONCORDIUM_VERIFIER_URL (default the hosted testnet verifier).
  */
-import { type Check, DEFAULT_VERIFIER_URL, type Fact, parseFacts, type ProofResult, SELLER_PROOF_PATH, verifyProof } from "./identity.js";
+import { type Check, DEFAULT_VERIFIER_URL, type Fact, parseCountries, parseFacts, type ProofResult, SELLER_PROOF_PATH, verifyProof } from "./identity.js";
 
 export interface SellerIdentity extends ProofResult {
   proofUrl: string;
@@ -26,6 +26,8 @@ export interface SellerProofOptions {
   verifierFetch?: typeof fetch;
   verifierUrl?: string;
   facts?: Fact[];
+  /** not-sanctioned: countries the seller's proof must exclude (default: SANCTIONED_COUNTRIES or DEFAULT_SANCTIONED). */
+  sanctioned?: string[];
   now?: () => Date;
 }
 
@@ -37,6 +39,7 @@ export function sellerProofUrl(endpoint: string): string {
 
 export function sellerProofChecker(o: SellerProofOptions = {}, env: NodeJS.ProcessEnv = process.env): SellerIdentityCheck {
   const required = o.facts ?? parseFacts(env.PROOF_FACTS);
+  const sanctioned = o.sanctioned ?? parseCountries(env.SANCTIONED_COUNTRIES);
   const verifierUrl = o.verifierUrl ?? (env.CONCORDIUM_VERIFIER_URL?.trim() || DEFAULT_VERIFIER_URL);
   const cache = new Map<string, Promise<SellerIdentity>>();
 
@@ -56,7 +59,7 @@ export function sellerProofChecker(o: SellerProofOptions = {}, env: NodeJS.Proce
       return fail(`could not read the seller proof at ${proofUrl}: ${error instanceof Error ? error.message : String(error)}`);
     }
     const result = await verifyProof(file, {
-      role: "seller", network, origin, account: payTo, facts: required, today: o.now?.(), verifierUrl, fetchImpl: o.verifierFetch,
+      role: "seller", network, origin, account: payTo, facts: required, today: o.now?.(), verifierUrl, fetchImpl: o.verifierFetch, sanctioned,
     });
     return { ...result, proofUrl, required };
   }

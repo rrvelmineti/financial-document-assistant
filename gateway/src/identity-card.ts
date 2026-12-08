@@ -8,19 +8,22 @@
  */
 import { BUYER_PROOF_INVALID, BUYER_PROOF_REQUIRED } from "./buyer-proof.js";
 import type { Config } from "./config.js";
-import { BUYER_PROOF_EXTENSION, BUYER_PROOF_TYPE, SELLER_PROOF_PATH, SELLER_PROOF_TYPE, TESTNET_ISSUERS } from "./identity.js";
+import { BUYER_PROOF_EXTENSION, BUYER_PROOF_TYPE, DEFAULT_SANCTIONED, SELLER_PROOF_PATH, SELLER_PROOF_TYPE, TESTNET_ISSUERS } from "./identity.js";
 
 export const IDENTITY_EXTENSION_PATH = "/extensions/concordium-identity/v1";
 
-type IdentityConfig = Pick<Config, "publicUrl" | "network" | "sellerAddress" | "proofFacts" | "requireBuyerProof" | "verifierUrl">;
+type IdentityConfig = Pick<Config, "publicUrl" | "network" | "sellerAddress" | "proofFacts" | "requireBuyerProof" | "verifierUrl" | "sanctionedCountries">;
 
 const originOf = (publicUrl: string) => new URL(publicUrl).origin;
 
 /** The params both the card and the spec carry. */
 export function identityParams(config: IdentityConfig) {
   const origin = originOf(config.publicUrl);
+  // Only when the fact is asked for, so a card made without it is unchanged.
+  const sanctioned = config.proofFacts.includes("not-sanctioned") ? { sanctionedCountries: config.sanctionedCountries ?? DEFAULT_SANCTIONED } : {};
   return {
     network: config.network,
+    ...sanctioned,
     issuers: TESTNET_ISSUERS,
     verifier: config.verifierUrl,
     prove: `${config.publicUrl}/prove`,

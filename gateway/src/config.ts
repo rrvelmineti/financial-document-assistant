@@ -1,6 +1,6 @@
 import { resolve } from "node:path";
 import { CONCORDIUM_TESTNET_CAIP2 } from "@x402/concordium";
-import { DEFAULT_VERIFIER_URL, type Fact, parseFacts } from "./identity.js";
+import { DEFAULT_VERIFIER_URL, type Fact, parseCountries, parseFacts } from "./identity.js";
 
 /** The CIS-8004 Agent Registry contract on Concordium testnet (`<12802,0>`), the default TRUSTED_REGISTRY. */
 export const DEFAULT_TRUSTED_REGISTRY = `${CONCORDIUM_TESTNET_CAIP2}:12802.0`;
@@ -72,6 +72,8 @@ export interface Config {
   requireBuyerProof: boolean;
   /** CONCORDIUM_VERIFIER_URL: Concordium's Web3 ID verifier (default: the hosted testnet one). */
   verifierUrl: string;
+  /** not-sanctioned: countries a proof must exclude (SANCTIONED_COUNTRIES). */
+  sanctionedCountries?: string[];
   /** How long an accepted buyer proof's hosted-verifier result is reused (seconds; 0 = never). */
   verifierCacheSeconds?: number;
   /** SELLER_PROOF_PATH: the seller's identity proof made on /prove, served at /.well-known/concordium-proof.json. */
@@ -149,6 +151,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
     requireBuyerProof: env.REQUIRE_BUYER_PROOF?.trim() === "1",
     verifierUrl: env.CONCORDIUM_VERIFIER_URL?.trim() || DEFAULT_VERIFIER_URL,
     verifierCacheSeconds: cacheSeconds(env.VERIFIER_CACHE_SECONDS),
+    sanctionedCountries: parseCountries(env.SANCTIONED_COUNTRIES),
     sellerProofPath: resolve(env.SELLER_PROOF_PATH?.trim() || "concordium-proof.json"), // relative to gateway/
   };
 }

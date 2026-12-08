@@ -19,7 +19,7 @@ import { AccountAddress } from "@concordium/web-sdk";
 import type { Config } from "./config.js";
 import { esc } from "./dashboard.js";
 import {
-  BUYER_PROOF_TYPE, buyerBinding, buyerChallenge, type Fact, ID_EXPIRY_DAYS, IDENTITY_FACTS, identityStatements, isoDay, parseFacts,
+  BUYER_PROOF_TYPE, buyerBinding, buyerChallenge, DEFAULT_SANCTIONED, type Fact, ID_EXPIRY_DAYS, IDENTITY_FACTS, identityStatements, isoDay, parseFacts,
   proofValidTo, type Role, SELLER_PROOF_PATH, SELLER_PROOF_TYPE, sellerBinding, sellerChallenge, TESTNET_GENESIS_HASH, TESTNET_ISSUERS,
   verifyProof, ymd,
 } from "./identity.js";
@@ -97,7 +97,7 @@ export interface ProofRequest {
 export function proofRequest(config: Config, role: Role, account: string, facts: Fact[], today: Date): ProofRequest {
   const origin = originOf(config.publicUrl);
   const common = {
-    network: config.network, facts, statements: identityStatements(facts, today), validTo: proofValidTo(facts, today),
+    network: config.network, facts, statements: identityStatements(facts, today, ID_EXPIRY_DAYS, config.sanctionedCountries), validTo: proofValidTo(facts, today),
     issuers: [...TESTNET_ISSUERS], verifier: config.verifierUrl, expiryDays: ID_EXPIRY_DAYS,
   };
   return role === "seller"
@@ -109,12 +109,15 @@ export function proveRouter({ config, verifierFetch = fetch, now = () => new Dat
   const router = Router();
   let window = { start: 0, count: 0 };
 
-  router.get("/prove", (_req, res) => {
+  router.get("/prove", (req, res) => {
+    // ?facts=adult,not-sanctioned makes proofs for other facts than this gateway requires (e.g. before requiring them).
+    const facts = factsParam(req.query.facts, config.proofFacts);
+    if (!facts) return void res.status(400).type("text/plain").send(`facts must be a comma list of ${IDENTITY_FACTS.join(", ")}.`);
     res.setHeader("Content-Type", "text/html; charset=utf-8");
     res.setHeader("Cache-Control", "no-store");
     res.setHeader("Content-Security-Policy", PROVE_CSP);
     res.setHeader("X-Content-Type-Options", "nosniff");
-    res.send(renderProvePage(config, now()));
+    res.send(renderProvePage({ ...config, proofFacts: facts }, now()));
   });
 
   router.get("/prove.js", (_req, res) => {
@@ -155,7 +158,7 @@ export function proveRouter({ config, verifierFetch = fetch, now = () => new Dat
     if (!isAccount(account)) return void res.status(400).json({ error: "proof.account must be the buyer's account address." });
     const result = await verifyProof(proof, {
       role, network: config.network, origin: originOf(config.publicUrl), account, facts,
-      today: now(), verifierUrl: config.verifierUrl, fetchImpl: verifierFetch,
+      today: now(), verifierUrl: config.verifierUrl, fetchImpl: verifierFetch, sanctioned: config.sanctionedCountries,
     });
     res.json({ ...result, role, account, ...(role === "seller" ? { served_at: `${originOf(config.publicUrl)}${SELLER_PROOF_PATH}` } : {}) });
   });
@@ -167,6 +170,7 @@ function renderProvePage(config: Config, today: Date): string {
   const origin = originOf(config.publicUrl);
   const until = isoDay(ymd(new Date(today.getTime() + ID_EXPIRY_DAYS * 86_400_000)));
   const both = config.proofFacts.includes("id-document-valid");
+  const sanctions = config.proofFacts.includes("not-sanctioned") ? config.sanctionedCountries ?? DEFAULT_SANCTIONED : null;
   return `<!doctype html>
 <html lang="en">
 <head>
@@ -201,8 +205,8 @@ textarea { width: 100%; min-height: 120px; font: 12px ui-monospace, Menlo, Conso
 <main id="app" data-network="${esc(config.network)}" data-genesis="${esc(TESTNET_GENESIS_HASH)}" data-seller="${esc(config.sellerAddress)}" data-origin="${esc(origin)}" data-facts="${esc(config.proofFacts.join(","))}">
 <h1>Make a zero-knowledge identity proof</h1>
 <p class="muted">Your Concordium Wallet for Web proves facts about the identity behind one of your testnet accounts, without revealing them:
-<b>18 or over</b>${both ? ` and <b>ID document valid until at least ${esc(until)}</b>` : ""}. Only range proofs: no name, date of birth,
-nationality or document number leaves your wallet. The proof is bound to how it will be used, checked with Concordium's testnet
+<b>18 or over</b>${both ? ` and <b>ID document valid until at least ${esc(until)}</b>` : ""}${sanctions ? ` and <b>neither a national nor a resident of ${esc(sanctions.join(", "))}</b>` : ""}.
+Only range and non-membership proofs: no name, date of birth, nationality, country of residence or document number leaves your wallet. The proof is bound to how it will be used, checked with Concordium's testnet
 verifier, and offered for download. Nothing is stored on this server.</p>
 
 <h2>1. Connect your wallet</h2>
@@ -227,7 +231,8 @@ verifier, and offered for download. Nothing is stored on this server.</p>
 <p><button type="button" id="download" disabled>Download proof JSON</button></p>
 <textarea id="json" readonly hidden></textarea>
 <p class="muted" style="font-size:.85em">Statements: <span class="mono">dob</span> before ${esc(isoDay(identityStatements(["adult"], today)[0].statement[0].upper!))}${both ? `,
-<span class="mono">idDocExpiresAt</span> on or after ${esc(until)}` : ""}; issuers: testnet identity providers ${esc(TESTNET_ISSUERS.join(", "))}.
+<span class="mono">idDocExpiresAt</span> on or after ${esc(until)}` : ""}${sanctions ? `; <span class="mono">nationality</span> and
+<span class="mono">countryOfResidence</span> not in {${esc(sanctions.join(", "))}}` : ""}; issuers: testnet identity providers ${esc(TESTNET_ISSUERS.join(", "))}.
 Challenge = sha256 of the binding string (x402 issue #4182). <a href="/">Gateway</a> · <a href="/try">Try it</a></p>
 </main>
 <script src="/prove/helpers.js"></script>
