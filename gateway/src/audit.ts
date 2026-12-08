@@ -144,6 +144,48 @@ export interface AuditStore {
   close(): Promise<void>;
 }
 
+/** How often an audit write failed after every retry, for /health. */
+export interface AuditWriteStats {
+  failures: number;
+  last_error: string | null;
+  last_failed_at: string | null;
+}
+
+/**
+ * The same store, with each append retried (`attempts` in all, with a growing delay) and every final failure
+ * counted. The answer is delivered before its record is written, so a lost write must at least be visible on
+ * /health rather than only in a log line.
+ */
+export function withAppendRetries(store: AuditStore, opts: { attempts?: number; delayMs?: number } = {}): AuditStore & { writeStats: AuditWriteStats } {
+  const attempts = Math.max(1, opts.attempts ?? 3);
+  const delayMs = opts.delayMs ?? 200;
+  const writeStats: AuditWriteStats = { failures: 0, last_error: null, last_failed_at: null };
+  const append: AuditStore["append"] = async (record, appendOpts) => {
+    let lastError: unknown;
+    for (let i = 0; i < attempts; i++) {
+      try {
+        return await store.append(record, appendOpts);
+      } catch (e) {
+        lastError = e;
+        if (i < attempts - 1) await new Promise((r) => setTimeout(r, delayMs * (i + 1)));
+      }
+    }
+    writeStats.failures++;
+    writeStats.last_error = lastError instanceof Error ? lastError.message : String(lastError);
+    writeStats.last_failed_at = new Date().toISOString();
+    throw lastError;
+  };
+  return {
+    writeStats,
+    append,
+    get: (id) => store.get(id),
+    head: () => store.head(),
+    list: (afterSeq, limit) => store.list(afterSeq, limit),
+    latest: (limit) => store.latest(limit),
+    close: () => store.close(),
+  };
+}
+
 /** JSON with object keys sorted at every level and undefined values dropped. */
 export function canonicalJson(value: unknown): string {
   if (value === null || typeof value !== "object") {

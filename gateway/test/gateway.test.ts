@@ -562,3 +562,44 @@ describe("fault-injection demo (DEMO_FAULT_INJECTION)", () => {
     expect(facilitator.settled).toHaveLength(0);
   });
 });
+
+describe("audit writes", () => {
+  it("retries a failed append, and counts a write that still fails", async () => {
+    const { withAppendRetries } = await import("../src/audit.js");
+    const inner = new MemoryAuditStore();
+    let failNext = 2;
+    const flaky = Object.assign(Object.create(inner), {
+      append: (r: any, o: any) => (failNext-- > 0 ? Promise.reject(new Error("db down")) : inner.append(r, o)),
+    });
+    const store = withAppendRetries(flaky, { attempts: 3, delayMs: 0 });
+    const rec = (await (async () => {
+      const body = await (await ask("verified: for a record")).json();
+      return (await audit.get(body.audit_id))!.record;
+    })());
+    await store.append({ ...rec, id: "11111111-1111-4111-8111-111111111111" });
+    expect(store.writeStats.failures).toBe(0); // two failures, then success
+    failNext = 5;
+    await expect(store.append({ ...rec, id: "22222222-2222-4222-8222-222222222222" })).rejects.toThrow("db down");
+    expect(store.writeStats).toMatchObject({ failures: 1, last_error: "db down" });
+  });
+
+  it("does not settle a verified answer when the audit store is unavailable", async () => {
+    const broken = new MemoryAuditStore();
+    broken.head = () => Promise.reject(new Error("db down"));
+    const fac = new FakeFacilitator();
+    const app = createApp({ config, facilitator: fac, audit: broken, engineFetch, agentCard: CARD, badgeFetch, auditRetryDelayMs: 0 });
+    const s = await new Promise<Server>((resolve) => { const x = app.listen(0, () => resolve(x)); });
+    try {
+      const url = `http://127.0.0.1:${(s.address() as AddressInfo).port}`;
+      const r = await pay(`${url}/ask`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ question: "verified: but no log" }) });
+      expect(r.status).not.toBe(200);
+      expect(await r.text()).not.toContain("3.3 billion");
+      expect(fac.verified).toHaveLength(1);
+      expect(fac.settled).toHaveLength(0);
+      const health = await (await fetch(`${url}/health`)).json();
+      expect(health).toHaveProperty("audit_write_failures");
+    } finally {
+      await new Promise<void>((resolve) => s.close(() => resolve()));
+    }
+  });
+});

@@ -25,7 +25,7 @@ import type { FacilitatorClient } from "@x402/core/server";
 import type { SettleResponse } from "@x402/core/types";
 import { ExactConcordiumScheme } from "@x402/concordium/exact/server";
 import { getExplorerTxUrl } from "@x402/concordium";
-import { type AuditRecord, type AuditStore, type SettlementStatus } from "./audit.js";
+import { type AuditRecord, type AuditStore, type SettlementStatus, withAppendRetries } from "./audit.js";
 import { accessFrom, newReceipt, RECEIPT_HEADER, viewOf } from "./privacy.js";
 import { auditBase, callEngine, type Draft, emptyResult, faultFields, parseAsk, payerFromHeader, paymentFields, publicBody, resultFields } from "./ask.js";
 import { type EngineResult, guardFaultInjection } from "./billing.js";
@@ -57,9 +57,13 @@ export interface AppDeps {
   tryIt?: Omit<TryDeps, "config" | "audit">;
   /** The /prove page (fetch for Concordium's verifier, clock); tests inject fakes. */
   prove?: Omit<ProveDeps, "config">;
+  /** Base delay between audit append retries (tests use 0). */
+  auditRetryDelayMs?: number;
 }
 
-export function createApp({ config, facilitator, audit, engineFetch = fetch, agentCard = null, sellerProof = null, badgeFetch = fetch, tryIt = { tryConfig: null }, prove = {} }: AppDeps) {
+export function createApp({ config, facilitator, audit: store, engineFetch = fetch, agentCard = null, sellerProof = null, badgeFetch = fetch, tryIt = { tryConfig: null }, prove = {}, auditRetryDelayMs = 200 }: AppDeps) {
+  // Every transport writes through this: appends are retried, and failures that remain are counted on /health.
+  const audit = withAppendRetries(store, { delayMs: auditRetryDelayMs });
   const pending = new Map<string, { draft: Draft; receiptSha256: string; timer: NodeJS.Timeout }>();
   const accessOf = (req: Request) =>
     accessFrom({ authorization: req.header("authorization"), receipt: req.header(RECEIPT_HEADER) }, config);
@@ -102,7 +106,17 @@ export function createApp({ config, facilitator, audit, engineFetch = fetch, age
     // transaction is never submitted, and the response is still delivered.
     .onBeforeSettle(async (ctx) => {
       const headers = (ctx.transportContext as { responseHeaders?: Record<string, string> } | undefined)?.responseHeaders;
-      if (headers?.[BILLABLE_HEADER] === "true") return;
+      if (headers?.[BILLABLE_HEADER] === "true") {
+        // Charge only for an answer we can log: if the audit store does not answer now, do not settle. The buyer
+        // is not charged and x402 withholds the answer; the record of that is attempted as settle_failed.
+        try {
+          await audit.head();
+        } catch (e) {
+          console.error("[audit] store unavailable before settlement, not charging:", e);
+          return { abort: true, reason: "audit_unavailable", message: "The audit log is unavailable, so this answer is not charged or delivered." };
+        }
+        return;
+      }
       return { skip: true, result: { success: true, transaction: "", network: ctx.requirements.network, extra: { charged: false } } };
     })
     .onAfterSettle(async (ctx) => {
@@ -135,7 +149,7 @@ export function createApp({ config, facilitator, audit, engineFetch = fetch, age
   app.use(express.json({ limit: "16kb" }));
 
   app.get("/health", (_req, res) => {
-    res.json({ ok: true, network: config.network, price, pay_to: config.sellerAddress });
+    res.json({ ok: true, network: config.network, price, pay_to: config.sellerAddress, audit_write_failures: audit.writeStats.failures });
   });
 
   app.get("/", (_req, res) => {
