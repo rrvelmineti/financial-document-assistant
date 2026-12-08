@@ -11,10 +11,12 @@
  *
  * On-chain anchors: every anchor listed for this gateway in docs/evidence/audit-anchors.json (made with
  * `npm run audit:anchor`) is read back from chain and must hold the record_hash the gateway serves today at that
- * seq, so a rewrite of anything up to an anchored record is caught. AUDIT_SKIP_ANCHORS=1 skips this (offline);
+ * seq, so a rewrite of anything up to an anchored record is caught. Anchors made by the gateway's periodic job are
+ * found on chain: every RegisterData of this gateway's payload sent by the anchoring account (ANCHOR_ACCOUNTS, comma
+ * list; else the `periodic.account` the gateway names at /audit/anchoring). AUDIT_SKIP_ANCHORS=1 skips this (offline);
  * CCD_SUBMIT=wallet-proxy reads over HTTPS where gRPC :20000 is blocked.
  */
-import { checkAnchor, chainOptionsFromEnv, explorerTx, readAnchor } from "../src/anchor.js";
+import { type AnchorEntry, checkAnchor, chainOptionsFromEnv, discoverAnchors, explorerTx, readAnchor } from "../src/anchor.js";
 import { verifyChain } from "../src/audit.js";
 import { fetchChain, gatewayBase, getJson as get, readAnchors, type View } from "./audit-lib.js";
 import { CAIP2 } from "./lib.js";
@@ -70,9 +72,31 @@ if (ownId && receipt) {
   );
 }
 let anchorsOk = true;
-const anchors = readAnchors().filter((a) => a.gateway === base);
+const listed = readAnchors().filter((a) => a.gateway === base);
+let anchors: AnchorEntry[] = listed;
+if (process.env.AUDIT_SKIP_ANCHORS !== "1") {
+  // The periodic job's anchors are not in the repository's list: find them on chain from the anchoring account.
+  let accounts = (process.env.ANCHOR_ACCOUNTS ?? "").split(",").map((a) => a.trim()).filter(Boolean);
+  if (!accounts.length) {
+    const periodic = await get<{ periodic?: { account?: string } | null }>(`${base}/audit/anchoring`).then((r) => r.periodic?.account, () => undefined);
+    if (periodic) accounts = [periodic];
+  }
+  const chain = chainOptionsFromEnv(CAIP2);
+  for (const account of accounts) {
+    try {
+      const found = await discoverAnchors(account, base, chain);
+      const fresh = found.filter((f) => !anchors.some((a) => a.tx === f.tx));
+      console.log(`on-chain anchors from ${account}: ${found.length} found, ${fresh.length} not in the repository's list`);
+      anchors = [...anchors, ...fresh];
+    } catch (e) {
+      anchorsOk = false;
+      console.log(`on-chain anchors from ${account}: could not be read (${e instanceof Error ? e.message : String(e)})`);
+    }
+  }
+  anchors.sort((a, b) => a.seq - b.seq);
+}
 if (process.env.AUDIT_SKIP_ANCHORS === "1") console.log(`on-chain anchors: skipped (${anchors.length} listed)`);
-else if (!anchors.length) console.log("on-chain anchors: none listed for this gateway");
+else if (!anchors.length) console.log("on-chain anchors: none listed or found for this gateway");
 else {
   const chain = chainOptionsFromEnv(CAIP2);
   const hashAt = (seq: number) => rows[seq - 1]?.seq === seq ? rows[seq - 1].record_hash : rows.find((r) => r.seq === seq)?.record_hash;

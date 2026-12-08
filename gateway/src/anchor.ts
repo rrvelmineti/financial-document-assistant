@@ -212,6 +212,46 @@ export async function readAnchor(hash: string, o: ChainOptions): Promise<OnChain
   return { sender: AccountAddress.toBase58(summary.sender), payload: decodeAnchor(summary.dataRegistered.data) };
 }
 
+/** One entry of the wallet-proxy's account transaction list (/v1/accTransactions), as far as anchors need it. */
+export interface WalletProxyTx {
+  id: number;
+  transactionHash: string;
+  blockTime?: number;
+  details?: { type?: string; outcome?: string; registeredData?: string };
+}
+
+/** This gateway's anchors among an account's transactions: successful RegisterData holding our payload. */
+export function anchorsInTransactions(txs: WalletProxyTx[], sender: string, gateway: string): AnchorEntry[] {
+  const out: AnchorEntry[] = [];
+  const base = gateway.replace(/\/+$/, "");
+  for (const t of txs) {
+    if (t.details?.type !== "registerData" || !t.details.registeredData || (t.details.outcome && t.details.outcome !== "success")) continue;
+    const p = decodeAnchor(t.details.registeredData);
+    if (!p || p.gateway !== base) continue;
+    const at = typeof t.blockTime === "number" ? new Date(t.blockTime * 1000).toISOString() : "";
+    out.push({ gateway: base, seq: p.seq, head: p.head, tx: t.transactionHash, sender, anchored_at: at, note: "found on chain" });
+  }
+  return out;
+}
+
+/**
+ * Every anchor of `gateway` that `account` registered on chain, oldest first, read from the wallet-proxy's
+ * transaction list (HTTPS). This is how the periodic anchoring job's anchors are found: they are not added to
+ * docs/evidence/audit-anchors.json, but the anchoring account is published (GET /audit/anchoring, the Agent Card).
+ */
+export async function discoverAnchors(account: string, gateway: string, o: ChainOptions, maxPages = 50): Promise<AnchorEntry[]> {
+  const found: AnchorEntry[] = [];
+  let from: number | null = null;
+  for (let pages = 0; pages < maxPages; pages++) {
+    const q: string = `limit=100&order=a${from === null ? "" : `&from=${from}`}`;
+    const page: { transactions: WalletProxyTx[] } = await walletProxy<{ transactions: WalletProxyTx[] }>(o, `/v1/accTransactions/${account}?${q}`);
+    found.push(...anchorsInTransactions(page.transactions, account, gateway));
+    if (page.transactions.length < 100) break;
+    from = page.transactions.at(-1)!.id;
+  }
+  return found.sort((a, b) => a.seq - b.seq);
+}
+
 export interface AnchorCheck {
   ok: boolean;
   problem: string | null;
@@ -245,6 +285,11 @@ export interface AnchorJobOptions {
   log?: (line: string) => void;
   /** Tests only: replaces the on-chain submission. */
   submit?: typeof submitAnchor;
+  /**
+   * The head this account anchored last, read once before the first anchor (default: discoverAnchors on chain), so a
+   * restart does not pay to anchor the same head again. A failure to read it is logged and treated as "none".
+   */
+  lastAnchored?: () => Promise<string | null>;
 }
 
 /**
@@ -255,11 +300,17 @@ export function startAnchorJob(opts: AnchorJobOptions): () => void {
   const log = opts.log ?? ((l: string) => console.log(l));
   const signer = buildBasicAccountSigner(opts.privateKey);
   let last: string | null = null;
+  let known = false;
   let running = false;
+  const lastAnchored = opts.lastAnchored ?? (async () => (await discoverAnchors(opts.sender, opts.publicUrl, opts.chain)).at(-1)?.head ?? null);
   const tick = async () => {
     if (running) return;
     running = true;
     try {
+      if (!known) {
+        known = true;
+        last = await lastAnchored().catch((e) => (log(`[anchor] could not read the last anchor: ${(e as Error).message}`), null));
+      }
       const head = await opts.store.head();
       if (!head || head.record_hash === last) return;
       const tx = await (opts.submit ?? submitAnchor)(anchorPayload(opts.publicUrl, head.seq, head.record_hash), signer, opts.sender, opts.chain);

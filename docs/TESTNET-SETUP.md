@@ -413,6 +413,18 @@ periodic anchoring job for production, off by default; it starts only with `AUDI
 a dedicated `ANCHOR_ADDRESS` + `ANCHOR_PRIVATE_KEY`, and it refuses to start if `ANCHOR_ADDRESS` is the seller
 account. The same two variables, when set, make `npm run audit:anchor` sign with that account instead.
 
+**Turning on continuous anchoring (dedicated account).**
+1. In the Concordium Wallet, create a new testnet account (it comes from your verified identity, like the others) and
+   fund it from the testnet faucet. Each anchor is one RegisterData fee, paid by this account (not sponsored).
+2. Export its key. On the gateway (Render), set `ANCHOR_ADDRESS`, `ANCHOR_PRIVATE_KEY` (secret) and
+   `AUDIT_ANCHOR_INTERVAL_MINUTES` (for example `30`). The job anchors only when the head has moved, and after a
+   restart it reads its last anchor from chain first, so it does not pay twice for the same head.
+3. `GET <gateway>/audit/anchoring` now names the account (`periodic.account`).
+4. Run `ANCHOR_ADDRESS=<that account> npm run make-card` and `npm run pin`: the card's pay-on-verify extension then
+   pins the anchoring account (`audit.anchorAccount`), so verifiers need not take the gateway's word for it.
+5. `npm run audit:verify` finds the job's anchors on chain from that account (or from `ANCHOR_ACCOUNTS=<a,b>`) and
+   checks them together with the listed checkpoints.
+
 ## Price in a stablecoin (PLT)
 
 The demo prices in CCD. To price in a Concordium protocol-level token such as EURR or USDR (6 decimals), the demo

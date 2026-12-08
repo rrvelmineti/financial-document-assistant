@@ -124,11 +124,16 @@ card.capabilities.extensions.push(
     description: "Pay on verify: the x402 payment is settled only when the answer passes the quote-and-figure verifier.",
     required: false,
     params: {
-      verifier: "quote-and-figure/3",
+      verifier: "quote-and-figure/4",
       billable: "status == answered and no citation rejected",
       free: ["unverified (withheld)", "not_found", "no_ai", "error"],
       price: { amount: priceAmount, asset: priceAsset, decimals: 6 },
-      audit: { head: `${publicUrl}/audit/head`, record: `${publicUrl}/audit/{audit_id}` },
+      audit: {
+        head: `${publicUrl}/audit/head`, record: `${publicUrl}/audit/{audit_id}`, anchoring: `${publicUrl}/audit/anchoring`,
+        // The account whose Concordium RegisterData transactions anchor the chain head (the periodic job's key),
+        // pinned with the card so a verifier need not take the gateway's word for it.
+        ...(process.env.ANCHOR_ADDRESS?.trim() ? { anchorAccount: process.env.ANCHOR_ADDRESS.trim() } : {}),
+      },
       mcp: mcpEndpoint,
     },
   },

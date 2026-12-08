@@ -1,5 +1,5 @@
-import { describe, expect, it } from "vitest";
-import { type AnchorEntry, anchorPayload, checkAnchor, decodeAnchor, encodeAnchor, startAnchorJob } from "../src/anchor.js";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { type AnchorEntry, anchorPayload, anchorsInTransactions, checkAnchor, decodeAnchor, discoverAnchors, encodeAnchor, startAnchorJob } from "../src/anchor.js";
 import { type AuditRecord, MemoryAuditStore } from "../src/audit.js";
 import { loadConfig } from "../src/config.js";
 
@@ -73,6 +73,7 @@ describe("periodic anchoring on the gateway", () => {
       store, publicUrl: GW, intervalMinutes: 60, sender: "anchorer", privateKey: "11".repeat(32), chain: { network: "ccd:4221332d34e1694168c2a0c0b3fd0f27" },
       log: (l: string) => lines.push(l),
       submit: async (p: { seq: number; head: string }) => (sent.push({ seq: p.seq, head: p.head }), "ee".repeat(32)),
+      lastAnchored: async () => null,
     };
     const stop = startAnchorJob(opts);
     await new Promise((r) => setTimeout(r, 10));
@@ -80,5 +81,52 @@ describe("periodic anchoring on the gateway", () => {
     expect(sent).toEqual([{ seq: 1, head: (await store.head())!.record_hash }]);
     expect(lines.join("\n")).toMatch(/head #1 .* anchored/);
     expect(lines.join("\n")).not.toContain("11".repeat(32));
+  });
+});
+
+describe("the periodic job after a restart", () => {
+  it("does not pay to anchor a head that is already anchored on chain, and still anchors a new one", async () => {
+    const store = new MemoryAuditStore();
+    await store.append({ id: "00000000-0000-0000-0000-000000000002", finished_at: "t", result: { status: "verified", billable: true }, payment: { settlement_status: "settled", transaction: null } } as unknown as AuditRecord);
+    const anchored = (await store.head())!.record_hash;
+    const sent: string[] = [];
+    const run = async (lastAnchored: () => Promise<string | null>) => {
+      const stop = startAnchorJob({
+        store, publicUrl: GW, intervalMinutes: 60, sender: "anchorer", privateKey: "11".repeat(32), chain: { network: "ccd:x" },
+        log: () => {}, submit: async (p) => (sent.push(p.head), "ee".repeat(32)), lastAnchored,
+      });
+      await new Promise((r) => setTimeout(r, 10));
+      stop();
+    };
+    await run(async () => anchored);
+    expect(sent).toEqual([]);
+    await run(async () => { throw new Error("wallet-proxy down"); }); // unknown: anchor rather than leave a gap
+    expect(sent).toEqual([anchored]);
+  });
+});
+
+describe("finding the periodic job's anchors on chain (not only the listed ones)", () => {
+  const GW = "https://gw.test";
+  const tx = (id: number, seq: number, o: { gateway?: string; type?: string; outcome?: string } = {}) => ({
+    id, transactionHash: `${id}`.padStart(64, "0"), blockTime: 1_765_000_000 + id,
+    details: { type: o.type ?? "registerData", outcome: o.outcome ?? "success", registeredData: encodeAnchor(anchorPayload(o.gateway ?? GW, seq, "ab".repeat(32))).toString("hex") },
+  });
+  afterEach(() => vi.unstubAllGlobals());
+
+  it("keeps only successful RegisterData transactions holding this gateway's payload", () => {
+    const found = anchorsInTransactions([tx(1, 10), tx(2, 20, { gateway: "https://other.test" }), tx(3, 30, { type: "transfer" }), tx(4, 40, { outcome: "reject" })], "anchorAcct", `${GW}/`);
+    expect(found).toEqual([{ gateway: GW, seq: 10, head: "ab".repeat(32), tx: tx(1, 10).transactionHash, sender: "anchorAcct", anchored_at: new Date((1_765_000_001) * 1000).toISOString(), note: "found on chain" }]);
+  });
+
+  it("pages through the account's transactions on the wallet-proxy, oldest first", async () => {
+    const pages = [Array.from({ length: 100 }, (_, i) => tx(i + 1, i + 1)), [tx(101, 101)]];
+    const urls: string[] = [];
+    vi.stubGlobal("fetch", async (url: string) => {
+      urls.push(String(url));
+      return new Response(JSON.stringify({ transactions: pages[urls.length - 1] ?? [] }), { status: 200 });
+    });
+    const found = await discoverAnchors("anchorAcct", GW, { network: "ccd:x", walletProxyUrl: "https://wp.test" });
+    expect(found.map((a) => a.seq)).toEqual(Array.from({ length: 101 }, (_, i) => i + 1));
+    expect(urls).toEqual(["https://wp.test/v1/accTransactions/anchorAcct?limit=100&order=a", "https://wp.test/v1/accTransactions/anchorAcct?limit=100&order=a&from=100"]);
   });
 });

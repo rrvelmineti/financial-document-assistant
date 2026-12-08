@@ -242,6 +242,17 @@ export function createApp({ config, facilitator, audit: store, engineFetch = fet
   });
   app.get("/agent-card.json", sendCard);
 
+  // Which accounts anchor this audit chain on Concordium, so `npm run audit:verify` (or anyone) can find every
+  // anchor on chain, not only the ones listed in the repository. Before /audit/:id, which would take "anchoring".
+  app.get("/audit/anchoring", (_req, res) => {
+    res.json({
+      app: "verifiedanswers-audit",
+      gateway: config.publicUrl,
+      checkpoint: { account: config.sellerAddress, by: "the owner, with npm run audit:anchor", listed_in: "docs/evidence/audit-anchors.json" },
+      periodic: config.anchor ? { account: config.anchor.address, interval_minutes: config.anchor.intervalMinutes } : null,
+    });
+  });
+
   app.get("/audit/head", async (_req, res) => {
     res.json((await audit.head()) ?? { seq: 0, record_hash: null });
   });

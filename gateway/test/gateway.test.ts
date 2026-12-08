@@ -221,6 +221,17 @@ describe("audit log", () => {
   });
 });
 
+describe("audit anchoring", () => {
+  it("names the accounts that anchor this chain, and is not taken for a record id", async () => {
+    const body = await (await fetch(`${base}/audit/anchoring`)).json();
+    expect(body).toEqual({
+      app: "verifiedanswers-audit", gateway: "http://gateway.test",
+      checkpoint: { account: SELLER, by: "the owner, with npm run audit:anchor", listed_in: "docs/evidence/audit-anchors.json" },
+      periodic: null,
+    });
+  });
+});
+
 describe("agent card", () => {
   it("is served byte for byte so its hash matches the one pinned on chain", async () => {
     const r = await fetch(`${base}/.well-known/agent-card.json`);
