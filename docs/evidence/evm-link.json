@@ -1,0 +1,36 @@
+{
+  "what": "CIS-8 cross-chain link: an EVM key registered to the seller's Concordium account and set as agent 1843's CIS-8004 external_reference.",
+  "key_note": "Demonstration key, generated for this link in memory only and discarded after signing; it holds no funds and was never stored, printed or committed.",
+  "network": "ccd:4221332d34e1694168c2a0c0b3fd0f27",
+  "agent_id": 1843,
+  "concordium_account": "2z8naD6nBRhyKWaXTvk1xS68EbjEUyhgFWbkDFbWWjCmUKQH2U",
+  "cis8_contract": "ccd:4221332d34e1694168c2a0c0b3fd0f27:12801.0",
+  "evm": {
+    "namespace": "eip155:11155111",
+    "address": "0x886abD6eD8C251824C2b93Ad89c525c5932E52AE",
+    "caip10": "eip155:11155111:0x886abD6eD8C251824C2b93Ad89c525c5932E52AE",
+    "key_type": "secp256k1-compressed",
+    "public_key_hex": "0228772ed77dde937150d1c4100dd4ee5e7caebab3f476130917639ca99c96dfb0"
+  },
+  "proof": {
+    "scheme": "ethereum-personal-sign",
+    "canonical_bytes_hex": "4349532d382f76312f63616e6f6e6963616c056d268abc7e0dfdff66cc5e6f4f05d672b76aead4f089110532bd6dde2b2562013200000000000000000000000000004221332d34e1694168c2a0c0b3fd0f273809612cb13d000d5c2e00e85f50f7960f0000006569703135353a31313135353131310f0000006569703135353a313131353531313114000000736563703235366b312d636f6d70726573736564210000000228772ed77dde937150d1c4100dd4ee5e7caebab3f476130917639ca99c96dfb016000000657468657265756d2d706572736f6e616c2d7369676e",
+    "signature_hex": "871b91aa5666f651005be578cba84035c4c106487d43648e34e3ddce11d642b075d9d58e572d9d88d8b21a33f23a2cd2b1846c60f2e18e8e01a7e001c34e6bfb1c"
+  },
+  "transactions": {
+    "register_external_key": {
+      "hash": "436cacdfc200a7327f812f992a2b8cd6fefb2e14ee384411cd9475df115b0afe",
+      "explorer": "https://ccdexplorer.io/testnet/transaction/436cacdfc200a7327f812f992a2b8cd6fefb2e14ee384411cd9475df115b0afe"
+    },
+    "set_external_reference": {
+      "hash": "d902cde6f888b737c34ba52c80ae1f332ec8b7135b71fb5015485dbab426784b",
+      "explorer": "https://ccdexplorer.io/testnet/transaction/d902cde6f888b737c34ba52c80ae1f332ec8b7135b71fb5015485dbab426784b"
+    }
+  },
+  "read_back": {
+    "owner_of_key": "2z8naD6nBRhyKWaXTvk1xS68EbjEUyhgFWbkDFbWWjCmUKQH2U",
+    "agent_external_reference_matches": true,
+    "agent_by_external_reference": "1843"
+  },
+  "linked_at": "2026-12-08T04:02:41.320Z"
+}
