@@ -74,6 +74,8 @@ export type PurchaseEvent =
       answer: string | null;
       reason: string | null;
       citations: CitedSource[];
+      /** How many citations were checked; a free answer returns only this, not the quotes. */
+      citationsCount: number;
       verification: Verification | null;
       billable: boolean;
       charge: { amount: string; asset: string } | null;
@@ -286,6 +288,7 @@ export async function askOne(question: string, deps: AskDeps, emit: Emit): Promi
     answer: body.answer ?? null,
     reason: body.reason ?? null,
     citations: Array.isArray(body.citations) ? body.citations : [],
+    citationsCount: Number.isInteger(body.citations_count) ? body.citations_count : Array.isArray(body.citations) ? body.citations.length : 0,
     verification: body.verification ?? null,
     billable: body.billable === true,
     charge: body.charge ?? null,

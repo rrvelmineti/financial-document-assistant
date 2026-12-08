@@ -94,6 +94,8 @@ const narrate: Emit = (e) => {
       if (e.answer && e.status === "answered") console.log(`   ${bold("A:")} ${e.answer}`);
       else console.log(`   ${bold("A:")} ${e.status === "unverified" ? "(withheld)" : e.answer ?? "(none)"} ${dim(e.reason ?? "")}`);
       for (const c of e.citations) for (const line of citationLines(c)) console.log(dim(`      ${line}`));
+      if (!e.billable && e.citationsCount > 0 && e.citations.length === 0)
+        console.log(dim(`      ${e.citationsCount} citation${e.citationsCount === 1 ? "" : "s"} checked; a free answer returns no quotes (they would hand out the figure)`));
       if (e.verification) console.log(dim(`   ${verificationLine(e.verification)}`));
       console.log(`   verdict: ${e.status}; ${e.billable ? green("CHARGED") : green("FREE")} ${dim(e.billingReason)}`);
       if (e.transaction) console.log(`   settlement: ${e.explorerUrl ?? e.transaction}`);

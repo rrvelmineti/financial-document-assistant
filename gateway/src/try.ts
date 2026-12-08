@@ -619,6 +619,8 @@ export const TRY_JS = `"use strict";
       if (c.source_url) p.appendChild(link(c.source_url, "official source"));
       box.appendChild(p); box.appendChild(el("blockquote", "", "\\u201c" + c.quote + "\\u201d"));
     });
+    if (!e.billable && !(e.citations || []).length && e.citationsCount > 0)
+      box.appendChild(el("p", "muted", e.citationsCount + (e.citationsCount === 1 ? " citation was" : " citations were") + " checked. A free answer returns no quotes: they would hand out the figure for free."));
     var foot = el("p", "muted"); foot.appendChild(document.createTextNode(e.billingReason + " "));
     if (e.auditUrl) foot.appendChild(link(e.auditUrl, "Audit record"));
     box.appendChild(foot);
