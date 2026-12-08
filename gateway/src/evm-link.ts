@@ -6,6 +6,7 @@
  * The script that signs and submits is scripts/link-evm.ts; the dashboard and the buyer read the link from chain.
  */
 import { AccountAddress } from "@concordium/web-sdk";
+import { secp256k1 } from "@noble/curves/secp256k1";
 import { keccak256 } from "viem";
 
 /** The EVM chain the demonstration key is linked for: Sepolia (testnet), CAIP-2. */
@@ -76,3 +77,74 @@ export const externalReferenceOf = (key: ExternalKey, contract = CIS8_TESTNET) =
 /** Same key? (namespace, key type and bytes; hex case-insensitive). */
 export const sameKey = (a: Partial<ExternalKey> | null | undefined, b: ExternalKey) =>
   Boolean(a && a.namespace === b.namespace && a.key_type === b.key_type && a.public_key_hex?.toLowerCase() === b.public_key_hex.toLowerCase());
+
+/** The EVM address of a compressed (33-byte) or uncompressed (65-byte) secp256k1 public key. */
+export function evmAddressOfKey(publicKeyHex: string): `0x${string}` {
+  const point = secp256k1.ProjectivePoint.fromHex(publicKeyHex.replace(/^0x/, ""));
+  return evmAddressOf(Buffer.from(point.toRawBytes(false)).toString("hex"));
+}
+
+/** What the dashboard shows about the agent's CIS-8 link, read live from chain through the registry MCP. */
+export interface LinkStatus {
+  state: "linked" | "none" | "invalid" | "unavailable";
+  key: ExternalKey | null;
+  contract: { index: number; subindex: number } | null;
+  address: string | null;
+  caip10: string | null;
+  owner: string | null;
+  issues: string[];
+  checkedAt: string;
+}
+
+export const DEFAULT_REGISTRY_MCP = "https://agent-registry-mcp.concordium.com/mcp";
+
+/**
+ * Checks agent `agentId`'s CIS-8004 external_reference and the CIS-8 registration behind it: active and owned by the
+ * seller. Cached for `ttlMs`; never throws (an unreachable registry is "unavailable").
+ */
+export function linkChecker(opts: { agentId: string; seller: string; mcpNetwork?: string; mcpUrl?: string; fetchImpl?: typeof fetch; ttlMs?: number; timeoutMs?: number }) {
+  const { agentId, seller, mcpNetwork = "testnet", mcpUrl = DEFAULT_REGISTRY_MCP, fetchImpl = fetch, ttlMs = 5 * 60_000, timeoutMs = 8_000 } = opts;
+  let cached: { at: number; status: LinkStatus } | null = null;
+  let id = 0;
+  const call = async (tool: string, args: Record<string, unknown>) => {
+    const res = await fetchImpl(mcpUrl, {
+      method: "POST", signal: AbortSignal.timeout(timeoutMs),
+      headers: { "content-type": "application/json", accept: "application/json, text/event-stream" },
+      body: JSON.stringify({ jsonrpc: "2.0", id: ++id, method: "tools/call", params: { name: tool, arguments: { network: mcpNetwork, ...args } } }),
+    });
+    if (!res.ok) throw new Error(`registry ${tool}: HTTP ${res.status}`);
+    const body = (await res.json()) as { result?: { content?: Array<{ text: string }>; isError?: boolean }; error?: { message: string } };
+    if (body.error || body.result?.isError || !body.result?.content) throw new Error(`registry ${tool}: ${body.error?.message ?? body.result?.content?.[0]?.text ?? "no result"}`);
+    return JSON.parse(body.result.content[0].text) as any;
+  };
+  return async (): Promise<LinkStatus> => {
+    if (cached && Date.now() - cached.at < ttlMs) return cached.status;
+    const checkedAt = new Date().toISOString();
+    const empty = { key: null, contract: null, address: null, caip10: null, owner: null, checkedAt };
+    let status: LinkStatus;
+    if (!agentId) status = { ...empty, state: "unavailable", issues: ["No agent id is configured (AGENT_ID)."] };
+    else {
+      try {
+        const agent = await call("agent_of", { token_id: agentId });
+        const ref = agent?.external_reference;
+        if (!ref) status = { ...empty, state: "none", issues: [] };
+        else if (ref.kind !== "Cis8" || !ref.key?.public_key_hex) status = { ...empty, state: "invalid", issues: [`Unsupported external reference: ${JSON.stringify(ref)}`] };
+        else {
+          const key: ExternalKey = { namespace: ref.key.namespace, key_type: ref.key.key_type, public_key_hex: ref.key.public_key_hex };
+          const address = evmAddressOfKey(key.public_key_hex);
+          const reg = await call("owner_of_key", { external_key: key });
+          const owner = reg?.owner ?? reg?.owner_account ?? null;
+          const issues: string[] = [];
+          if (!reg) issues.push("The CIS-8 registry has no active registration for this key.");
+          else if (reg.status !== "Active") issues.push(`The CIS-8 registration is ${reg.status}.`);
+          if (reg && owner !== seller) issues.push(`The CIS-8 registration is owned by ${owner}, not the seller.`);
+          status = { state: issues.length ? "invalid" : "linked", key, contract: ref.contract_address ?? null, address, caip10: caip10(key.namespace, address), owner, issues, checkedAt };
+        }
+      } catch (error) {
+        status = { ...empty, state: "unavailable", issues: [`The registry could not be reached: ${error instanceof Error ? error.message : error}`] };
+      }
+    }
+    cached = { at: Date.now(), status };
+    return status;
+  };
+}

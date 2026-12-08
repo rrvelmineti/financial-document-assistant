@@ -19,6 +19,7 @@ import { citationLines, verificationLine } from "./format.js";
 import { type Limits, type Offer, offerPrice } from "./pay.js";
 import { assertRegistryOn, lookupAgent, type RegisteredSeller, searchAgents, TESTNET_CAIP2, tokenAddressOf, verifyAgent } from "./registry.js";
 import { sellerProofChecker } from "./seller-identity.js";
+import { verifyEvmLink } from "./evm-link.js";
 import { balanceReader, buyerAccount, ccd } from "./wallet.js";
 import { servicesToWake, wakeServices, warmupTimeoutMs } from "./warmup.js";
 
@@ -94,6 +95,14 @@ async function main() {
   step(1, "Find the seller in the Concordium Agent Registry, check its pinned card hash and its Verified by Concordium badge");
   const seller = await findSeller();
   const endpoint = a2aEndpoint(seller);
+
+  console.log(bold("\n   Cross-chain link (CIS-8), checked on chain"));
+  const link = await verifyEvmLink(seller.report.card, seller.agent.token_id, seller.agent.owner_account);
+  for (const c of link.checks) console.log(`   ${c.ok ? green("✓") : red("✗")} ${c.name} ${dim(c.detail)}`);
+  if (link.state === "invalid") throw new Error("Refusing to pay: the card claims a cross-chain link the chain does not confirm.");
+  console.log(link.state === "linked"
+    ? green(`   Linked EVM address: ${link.caip10} (CIS-8 key ${link.key!.key_type}, registered to ${seller.agent.owner_account})`)
+    : dim("   No cross-chain link."));
 
   step(2, "Check the seller's zero-knowledge identity proof (Concordium Web3 ID, before paying anyone)");
   const sellerIdentity = sellerProofChecker();

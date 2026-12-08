@@ -11,6 +11,7 @@ import { CONCORDIUM_MAINNET_CAIP2, CONCORDIUM_NETWORK_TO_EXPLORER, CONCORDIUM_TE
 import type { AuditRecord, SettlementStatus } from "./audit.js";
 import type { AuditView } from "./privacy.js";
 import type { Registry } from "./config.js";
+import type { LinkStatus } from "./evm-link.js";
 
 export const DASHBOARD_RECORDS = 20;
 export const DEFAULT_BADGE_CHECK_BASE = "https://agent-registry-mcp.concordium.com";
@@ -75,6 +76,8 @@ export interface DashboardData {
   registry?: Registry;
   price: { amount: string; asset: string };
   badge: BadgeStatus;
+  /** The agent's CIS-8 cross-chain link (CIS-8004 external_reference), read live from chain. */
+  link?: LinkStatus;
   /** Newest first, as this viewer may see them. */
   records: AuditView[];
   head: { seq: number; record_hash: string } | null;
@@ -155,6 +158,20 @@ export function chargeLabel(p: { settlement_status: SettlementStatus; transactio
     default:
       return { text: "Free", charged: false };
   }
+}
+
+/** The Agent card's "Cross-chain link" row: the CIS-8 key the agent references, checked live on chain. */
+function linkRow(d: DashboardData, explorer: string | null): string {
+  const l = d.link;
+  if (!l) return "";
+  if (l.state === "none") return `<dt>Cross-chain link</dt><dd class="muted">none</dd>`;
+  if (l.state === "unavailable") return `<dt>Cross-chain link</dt><dd class="muted">${esc(l.issues.join(" ") || "unavailable")}</dd>`;
+  const contract = l.contract ? `CIS-8 &lt;${l.contract.index},${l.contract.subindex}&gt;` : "CIS-8";
+  const contractLink = explorer && l.contract ? `<br><a href="${esc(`${explorer}/instance/${l.contract.index}/${l.contract.subindex}`)}">${contract} on CCDExplorer</a>` : `<br>${contract}`;
+  const verdict = l.state === "linked"
+    ? `<span class="pill" title="agent_of: external_reference names this key; CIS-8 owner_of_key: Active, owned by the seller account. Checked live on chain.">verified on chain ✓</span>`
+    : `<span class="pill warn">${esc(l.issues.join(" "))}</span>`;
+  return `<dt>Cross-chain link</dt><dd><span class="mono">${esc(l.caip10 ?? "")}</span><br>${verdict}${contractLink}<br><span class="muted">EVM key ${esc(l.key?.key_type ?? "")} ${esc((l.key?.public_key_hex ?? "").slice(0, 10))}…, owned by the seller account (demonstration key)</span></dd>`;
 }
 
 export function renderDashboard(d: DashboardData): string {
@@ -275,6 +292,7 @@ footer { margin: 24px 0 8px; font-size: .85em; }
 <dt>Badge</dt><dd>${badge} ${d.badge.checkUrl ? `<br>${link(d.badge.checkUrl, "public badge check")}` : ""}${issues}</dd>
 <dt>Explorer</dt><dd>${link(walletLink, "agent wallet on CCDExplorer")}${registryLink ? `<br>${link(registryLink, `registry contract ${d.registry!.index},${d.registry!.subindex} on CCDExplorer`)}` : ""}</dd>
 <dt>Card</dt><dd>${link(`${d.publicUrl}/.well-known/agent-card.json`, "agent-card.json")}</dd>
+${linkRow(d, explorer)}
 </dl>
 </section>
 <section class="card" aria-label="Price">

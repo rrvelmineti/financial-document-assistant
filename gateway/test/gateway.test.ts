@@ -240,7 +240,7 @@ describe("dashboard", () => {
     // agent
     expect(html).toContain("<strong>42</strong>");
     expect(html).toContain("✓ Verified by Concordium");
-    expect(badgeCalls.at(-1)).toBe("https://badge.test/v1/check-badge/abc?network=testnet");
+    expect(badgeCalls).toContain("https://badge.test/v1/check-badge/abc?network=testnet");
     expect(html).toContain('href="https://badge.test/v1/check-badge/abc?network=testnet"');
     expect(html).toContain(`href="https://ccdexplorer.io/testnet/account/${SELLER}"`);
     expect(html).toContain('href="https://ccdexplorer.io/testnet/instance/12802/0"');

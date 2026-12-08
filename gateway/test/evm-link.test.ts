@@ -5,7 +5,10 @@
 import { describe, expect, it } from "vitest";
 import { hashMessage, recoverPublicKey } from "viem";
 import { privateKeyToAccount } from "viem/accounts";
-import { CANONICAL_TAG, canonicalBytes, CIS8_TESTNET, compressPublicKey, EVM_KEY_TYPE, EVM_NAMESPACE, EVM_PROOF_SCHEME, evmAddressOf, sameKey, TESTNET_GENESIS_HASH } from "../src/evm-link.js";
+import { renderDashboard } from "../src/dashboard.js";
+import { CANONICAL_TAG, canonicalBytes, CIS8_TESTNET, compressPublicKey, EVM_KEY_TYPE, EVM_NAMESPACE, EVM_PROOF_SCHEME, evmAddressOf, evmAddressOfKey, linkChecker, sameKey, TESTNET_GENESIS_HASH } from "../src/evm-link.js";
+
+const NETWORK_CAIP2 = "ccd:4221332d34e1694168c2a0c0b3fd0f27";
 
 // A well-known test key (Hardhat account #0). Test only: never used on chain by this project.
 const TEST_KEY = "0xac0974bec39a17e36ba4a6b4d238ff944bacb478cbed5efcae784d7bf4f2ff80";
@@ -52,5 +55,36 @@ describe("CIS-8 helpers", () => {
     expect(sameKey({ ...key, public_key_hex: key.public_key_hex.toUpperCase() }, key)).toBe(true);
     expect(sameKey({ ...key, namespace: "eip155:1" }, key)).toBe(false);
     expect(sameKey(null, key)).toBe(false);
+  });
+});
+
+describe("linkChecker (dashboard): agent_of external_reference + CIS-8 owner_of_key", () => {
+  const ref = { contract_address: CIS8_TESTNET, kind: "Cis8", key };
+  const fakeMcp = (agent: unknown, registration: unknown) => (async (_url: string, init: RequestInit) => {
+    const { params } = JSON.parse(String(init.body));
+    const result = params.name === "agent_of" ? agent : registration;
+    return new Response(JSON.stringify({ jsonrpc: "2.0", id: 1, result: { content: [{ type: "text", text: JSON.stringify(result) }] } }), { status: 200 });
+  }) as typeof fetch;
+
+  it("linked: derives the EVM address from the compressed on-chain key", async () => {
+    const check = linkChecker({ agentId: "1843", seller: SELLER, fetchImpl: fakeMcp({ external_reference: ref }, { owner: SELLER, status: "Active" }) });
+    const s = await check();
+    expect(s).toMatchObject({ state: "linked", address: account.address, caip10: `${EVM_NAMESPACE}:${account.address}`, issues: [] });
+    expect(evmAddressOfKey(key.public_key_hex)).toBe(account.address);
+  });
+  it("none, wrong owner, unreachable", async () => {
+    expect((await linkChecker({ agentId: "1", seller: SELLER, fetchImpl: fakeMcp({ external_reference: null }, null) })()).state).toBe("none");
+    expect((await linkChecker({ agentId: "1", seller: SELLER, fetchImpl: fakeMcp({ external_reference: ref }, { owner: "someone", status: "Active" }) })()).state).toBe("invalid");
+    expect((await linkChecker({ agentId: "1", seller: SELLER, fetchImpl: (async () => new Response("{}")) as typeof fetch })()).state).toBe("unavailable");
+  });
+  it("the dashboard shows the CAIP-10 address and the on-chain verdict", async () => {
+    const link = await linkChecker({ agentId: "1843", seller: SELLER, fetchImpl: fakeMcp({ external_reference: ref }, { owner: SELLER, status: "Active" }) })();
+    const html = renderDashboard({
+      publicUrl: "https://g.test", network: NETWORK_CAIP2, agentId: "1843", tokenAddress: "", sellerAddress: SELLER, price: { amount: "50000", asset: "CCD" },
+      badge: { state: "valid", checkUrl: null, issues: [], checkedAt: "" }, link, records: [], head: null,
+    } as never);
+    expect(html).toContain("Cross-chain link");
+    expect(html).toContain(`eip155:11155111:${account.address}`);
+    expect(html).toContain("verified on chain ✓");
   });
 });

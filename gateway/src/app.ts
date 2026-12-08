@@ -32,6 +32,7 @@ import { type EngineResult, guardFaultInjection } from "./billing.js";
 import type { Config } from "./config.js";
 import { badgeChecker, DASHBOARD_RECORDS, renderDashboard } from "./dashboard.js";
 import { A2A_PATH, a2aRouter } from "./a2a.js";
+import { linkChecker } from "./evm-link.js";
 import { MCP_PATH, MCP_TOOL, mcpRouter } from "./mcp.js";
 import { SELLER_PROOF_PATH } from "./identity.js";
 import { IDENTITY_EXTENSION_PATH, identityExtensionDoc } from "./identity-card.js";
@@ -160,9 +161,10 @@ export function createApp({ config, facilitator, audit, engineFetch = fetch, age
   });
 
   const badge = badgeChecker({ tokenAddress: config.agentTokenAddress, network: config.network, base: config.badgeCheckUrl, fetchImpl: badgeFetch });
+  const evmLink = linkChecker({ agentId: config.agentId, seller: config.sellerAddress, fetchImpl: badgeFetch });
   app.get("/dashboard", async (req, res) => {
     const access = listAccessOf(req);
-    const [status, rows, head] = await Promise.all([badge(), audit.latest(DASHBOARD_RECORDS), audit.head()]);
+    const [status, rows, head, link] = await Promise.all([badge(), audit.latest(DASHBOARD_RECORDS), audit.head(), evmLink()]);
     const records = rows.map((row) => viewOf(row, access));
     res.setHeader("Content-Type", "text/html; charset=utf-8");
     res.setHeader("Cache-Control", "no-store");
@@ -171,7 +173,7 @@ export function createApp({ config, facilitator, audit, engineFetch = fetch, age
     res.send(
       renderDashboard({
         publicUrl: config.publicUrl, network: config.network, agentId: config.agentId, tokenAddress: config.agentTokenAddress,
-        sellerAddress: config.sellerAddress, registry: config.trustedRegistry, price, badge: status, records, head,
+        sellerAddress: config.sellerAddress, registry: config.trustedRegistry, price, badge: status, link, records, head,
       }),
     );
   });

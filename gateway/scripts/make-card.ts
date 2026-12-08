@@ -18,6 +18,7 @@ import { sha256Hex } from "../src/audit.js";
 import { IDENTITY_EXTENSION_PATH } from "../src/identity-card.js";
 import { A2A_PATH, A2A_PROTOCOL_VERSION, X402_EXTENSION_URI } from "../src/a2a.js";
 import { MCP_PATH, MCP_TOOL } from "../src/mcp.js";
+import { EVM_KEY_TYPE, evmAddressOfKey } from "../src/evm-link.js";
 import { CAIP2, cardUrl, env, mcp } from "./lib.js";
 
 const publicUrl = env("PUBLIC_URL").replace(/\/$/, "");
@@ -39,6 +40,22 @@ async function identityExtension(): Promise<{ uri: string; required: boolean; pa
 }
 const identity = await identityExtension();
 
+/**
+ * The agent's CIS-8 cross-chain link, read from chain (agent_of → external_reference), so the card states only what
+ * is on chain. Passed to build_agent_card ({kind, namespace, identifier}); keyType and publicKey are added below.
+ */
+async function externalReference() {
+  const agent = await mcp<{ owner_account: string; external_reference?: { kind?: string; contract_address?: { index: number; subindex: number }; key?: { namespace: string; key_type: string; public_key_hex: string } } | null }>("agent_of", { token_id: agentId });
+  const ref = agent?.external_reference;
+  if (!ref) return null;
+  if (ref.kind !== "Cis8" || !ref.key) throw new Error(`Unsupported external reference on chain: ${JSON.stringify(ref)}`);
+  const reg = await mcp<{ owner?: string; status?: string } | null>("owner_of_key", { external_key: ref.key });
+  if (reg?.owner !== owner || reg?.status !== "Active") throw new Error(`The CIS-8 registration of the agent's key is not active and owned by ${owner}: ${JSON.stringify(reg)}`);
+  if (ref.key.key_type !== EVM_KEY_TYPE) throw new Error(`Unexpected key type ${ref.key.key_type}.`);
+  return { key: ref.key, address: evmAddressOfKey(ref.key.public_key_hex) };
+}
+const link = await externalReference();
+
 const description =
   "Answers questions about public US federal financial reports (FDIC 2024 annual report financial section, SEC FY2025 agency financial report, " +
   "FY2025 Financial Report of the US Government). Every answer is checked before it is sold: each quote must appear word for word in the cited " +
@@ -55,6 +72,7 @@ const built = await mcp<{ agent_card_json: string; token_address: string }>("bui
   owner_account: owner,
   token_id: agentId,
   version: "1.0.0",
+  ...(link ? { external_reference: { kind: "Cis8", namespace: link.key.namespace, identifier: link.address } } : {}),
   skills: [
     {
       id: "verified-financial-answer",
@@ -117,6 +135,15 @@ card.capabilities.extensions.push(
   identity,
 );
 
+// The link block (badge extension params.externalReference, from build_agent_card): add the key itself, as in
+// Concordium's docs example (keyType, publicKey), so a reader can check it against CIS-8 owner_of_key.
+if (link) {
+  const badgeExt = card.capabilities.extensions.find((e: { uri?: string }) => e.uri === "https://docs.concordium.com/a2a-extensions/concordium-badge/v1");
+  const block = badgeExt?.params?.externalReference;
+  if (!block || block.identifier !== link.address) throw new Error(`build_agent_card did not emit the link block: ${JSON.stringify(block)}`);
+  Object.assign(block, { keyType: link.key.key_type, publicKey: link.key.public_key_hex });
+}
+
 // Final pass through Concordium's own badge tool, so the badge block is exactly in the form its
 // checker expects (it keeps our fields and extensions). We write its output byte for byte.
 const badged = await mcp<{ agent_card_json: string; metadata_hash_hex: string }>("build_agent_badge", {
@@ -131,5 +158,12 @@ writeFileSync(out, bytes);
 console.log(`Wrote ${out}`);
 console.log(`  badge (token address): ${built.token_address}`);
 console.log(`  sha256: ${sha256Hex(bytes)}`);
+if (link) {
+  const ext = JSON.parse(bytes.toString("utf8")).capabilities.extensions.find((e: { uri?: string }) => e.uri === "https://docs.concordium.com/a2a-extensions/concordium-badge/v1");
+  const block = ext?.params?.externalReference;
+  if (block?.publicKey !== link.key.public_key_hex || block?.keyType !== link.key.key_type) throw new Error("build_agent_badge dropped keyType/publicKey from the link block.");
+  console.log(`  cross-chain link: ${block.namespace}:${block.identifier} (${block.keyType} ${String(block.publicKey).slice(0, 10)}…, ${block.contractAddress})`);
+}
+console.log(`  a2a: url ${JSON.parse(bytes.toString("utf8")).url}`);
 console.log(`  identity: facts ${identity.params.buyerProof.facts.join(",")}; buyer proof ${identity.required ? "required" : "not required"}`);
 console.log("Next: commit and deploy the gateway with this file, then run npm run pin.");
