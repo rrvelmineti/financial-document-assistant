@@ -9,6 +9,7 @@ import faiss
 import numpy as np
 from sqlalchemy import (JSON, Column, DateTime, ForeignKey, Integer, LargeBinary, MetaData, String, Table, Text,
                         bindparam, create_engine, delete, event, func, insert, select, update)
+from sqlalchemy.exc import IntegrityError
 
 from .documents import chunk_pages, read_pages
 
@@ -131,28 +132,48 @@ class Store:
             vectors = np.vstack([np.frombuffer(r.embedding, dtype=np.float32) for r in rows])
             self.index.add_with_ids(vectors, ids)
 
-    def add_document(self, filename, data):
-        """Store a document once (by content hash). Returns (document, created)."""
-        sha = hashlib.sha256(data).hexdigest()
+    def _find_by_sha(self, sha):
         with self.engine.connect() as conn:
-            existing = conn.execute(select(documents).where(documents.c.sha256 == sha)).mappings().first()
-        if existing:
-            if existing["embedder"] != self.embedder.name:
-                self.delete_document(existing["id"])        # re-index with the embedder now in use
-            else:
-                return dict(existing), False
+            row = conn.execute(select(documents).where(documents.c.sha256 == sha)).mappings().first()
+        return dict(row) if row else None
+
+    def add_document(self, filename, data):
+        """Store a document once (by content hash). Returns (document, created).
+
+        Reading and embedding run outside the lock, because embedding can take seconds. The duplicate check is
+        repeated under the lock just before the insert, so two simultaneous uploads of one file store it once
+        and both get the stored document. If another process on the same database stores it first, the unique
+        constraint fires and the stored document is returned, not an error.
+        """
+        sha = hashlib.sha256(data).hexdigest()
+        existing = self._find_by_sha(sha)
+        if existing and existing["embedder"] == self.embedder.name:
+            return existing, False
         pages = read_pages(filename, data, self.settings.max_pages)
         parts = chunk_pages(pages)
         vectors = self.embedder.embed_documents([c.text for c in parts])
-        with self.lock, self.engine.begin() as conn:
-            doc_id = conn.execute(insert(documents).values(
-                filename=filename[:255], sha256=sha, size_bytes=len(data), pages=len(pages), chunks=len(parts),
-                embedder=self.embedder.name, uploaded_at=now())).inserted_primary_key[0]
-            rows = [{"document_id": doc_id, "page": c.page, "ordinal": c.ordinal, "text": c.text, "context": c.context,
-                     "embedding": np.asarray(v, dtype=np.float32).tobytes()} for c, v in zip(parts, vectors)]
-            ids = [r.id for r in conn.execute(
-                insert(chunks).returning(chunks.c.id, sort_by_parameter_order=True), rows)] if rows else []
-            if ids:
+        with self.lock:
+            existing = self._find_by_sha(sha)
+            if existing and existing["embedder"] == self.embedder.name:
+                return existing, False                      # a simultaneous upload of the same file won
+            if existing:
+                self._delete(existing["id"])                # re-index with the embedder now in use
+            try:
+                with self.engine.begin() as conn:
+                    doc_id = conn.execute(insert(documents).values(
+                        filename=filename[:255], sha256=sha, size_bytes=len(data), pages=len(pages),
+                        chunks=len(parts), embedder=self.embedder.name, uploaded_at=now())).inserted_primary_key[0]
+                    rows = [{"document_id": doc_id, "page": c.page, "ordinal": c.ordinal, "text": c.text,
+                             "context": c.context, "embedding": np.asarray(v, dtype=np.float32).tobytes()}
+                            for c, v in zip(parts, vectors)]
+                    ids = [r.id for r in conn.execute(
+                        insert(chunks).returning(chunks.c.id, sort_by_parameter_order=True), rows)] if rows else []
+            except IntegrityError:
+                existing = self._find_by_sha(sha)           # another process stored the same file first
+                if existing is None:
+                    raise
+                return existing, False
+            if ids:                                         # only once the rows are committed
                 self.index.add_with_ids(np.asarray(vectors, dtype=np.float32), np.array(ids, dtype=np.int64))
         return self.get_document(doc_id), True
 
@@ -166,12 +187,17 @@ class Store:
             return [dict(r) for r in conn.execute(select(documents).order_by(documents.c.uploaded_at)).mappings()]
 
     def delete_document(self, doc_id):
-        with self.lock, self.engine.begin() as conn:
+        with self.lock:
+            return self._delete(doc_id)
+
+    def _delete(self, doc_id):
+        """Delete one document and its vectors. The caller holds self.lock."""
+        with self.engine.begin() as conn:
             ids = [r.id for r in conn.execute(select(chunks.c.id).where(chunks.c.document_id == doc_id))]
             conn.execute(delete(chunks).where(chunks.c.document_id == doc_id))
             deleted = conn.execute(delete(documents).where(documents.c.id == doc_id)).rowcount
-            if ids:
-                self.index.remove_ids(np.array(ids, dtype=np.int64))
+        if ids:
+            self.index.remove_ids(np.array(ids, dtype=np.int64))
         return bool(deleted)
 
     def search(self, query, k, document_ids=None):
@@ -194,11 +220,14 @@ class Store:
         if self.index.ntotal == 0:
             return []
         q = np.asarray(self.embedder.embed_query(query), dtype=np.float32)[None, :]
-        if allowed is None:
-            scores, ids = self.index.search(q, min(k, self.index.ntotal))
-        else:
-            selector = faiss.IDSelectorBatch(np.array(allowed, dtype=np.int64))
-            scores, ids = self.index.search(q, min(k, len(allowed)), params=faiss.SearchParameters(sel=selector))
+        with self.lock:                     # uploads, deletes and re-embedding change the index under this lock
+            if self.index.ntotal == 0:
+                return []
+            if allowed is None:
+                scores, ids = self.index.search(q, min(k, self.index.ntotal))
+            else:
+                selector = faiss.IDSelectorBatch(np.array(allowed, dtype=np.int64))
+                scores, ids = self.index.search(q, min(k, len(allowed)), params=faiss.SearchParameters(sel=selector))
         hits = [(int(i), float(s)) for i, s in zip(ids[0], scores[0]) if i != -1]
         if not hits:
             return []

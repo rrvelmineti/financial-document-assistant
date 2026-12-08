@@ -5,6 +5,7 @@ import json
 import os
 import socket
 import tempfile
+import threading
 import unittest
 import urllib.error
 from dataclasses import replace
@@ -854,6 +855,80 @@ class ReembedTests(AppTestCase):
         with self.assertLogs("app.store", "WARNING"):
             store = self.store_with(BrokenEmbedder())
         self.assertEqual((store.stats()["passages_indexed"], store.stats()["documents_not_indexed"]), (0, 1))
+
+
+class MeetingEmbedder(HashingEmbedder):
+    """Holds each upload until `parties` uploads are embedding at once, so they race to store the same file."""
+
+    def __init__(self, parties=2):
+        self.barrier = threading.Barrier(parties, timeout=10)
+
+    def embed_documents(self, texts):
+        if len(texts) > 1:                  # an upload, not a start-up re-embedding of nothing
+            self.barrier.wait()
+        return super().embed_documents(texts)
+
+
+class LockCheckingIndex:
+    """Wraps the FAISS index and records whether the store's lock was held during each search."""
+
+    def __init__(self, index, lock):
+        self.index, self.lock, self.searches = index, lock, []
+
+    def __getattr__(self, name):
+        return getattr(self.index, name)
+
+    def search(self, *args, **kwargs):
+        self.searches.append(self.lock.locked())
+        return self.index.search(*args, **kwargs)
+
+
+class ConcurrencyTests(AppTestCase):
+    """Known issue 9: simultaneous uploads of one file hit the unique constraint (a 500); search ran unlocked."""
+
+    def store_with(self, embedder):
+        store = Store(self.settings, embedder)
+        self.addCleanup(store.engine.dispose)
+        return store
+
+    def test_two_simultaneous_uploads_of_one_file_store_it_once(self):
+        store = self.store_with(MeetingEmbedder())
+        data, results, errors = report_pdf(), [], []
+
+        def upload(name):
+            try:
+                results.append(store.add_document(name, data))
+            except Exception as exc:        # noqa: BLE001 - the test reports it
+                errors.append(exc)
+        threads = [threading.Thread(target=upload, args=(n,)) for n in ("a.pdf", "b.pdf")]
+        for t in threads:
+            t.start()
+        for t in threads:
+            t.join()
+        self.assertEqual(errors, [])
+        self.assertEqual(sorted(created for _, created in results), [False, True])
+        self.assertEqual(results[0][0]["id"], results[1][0]["id"])
+        self.assertEqual(len(store.list_documents()), 1)
+        self.assertEqual(store.stats()["passages_indexed"], results[0][0]["chunks"])
+
+    def test_another_process_storing_the_file_first_is_not_an_error(self):
+        """The unique constraint can still fire when another engine process wins the race; the stored
+        document is returned instead of a 500."""
+        store = self.store_with(HashingEmbedder())
+        first, _ = store.add_document("a.pdf", report_pdf())
+        real = store._find_by_sha
+        with mock.patch.object(store, "_find_by_sha", side_effect=[None, None, real(first["sha256"])]):
+            doc, created = store.add_document("b.pdf", report_pdf())
+        self.assertEqual((doc["id"], created), (first["id"], False))
+        self.assertEqual(store.stats()["passages_indexed"], first["chunks"])
+
+    def test_search_holds_the_lock(self):
+        store = self.store_with(HashingEmbedder())
+        doc, _ = store.add_document("a.pdf", report_pdf())
+        store.index = LockCheckingIndex(store.index, store.lock)
+        store.search("What was net income?", 5)
+        store.search("What was net income?", 5, [doc["id"]])
+        self.assertEqual(store.index.searches, [True, True])
 
 
 class SpaRoutingTests(AppTestCase):
