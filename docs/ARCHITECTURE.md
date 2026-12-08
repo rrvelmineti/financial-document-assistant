@@ -1,6 +1,6 @@
 # Architecture (current state)
 
-This describes the repository as it is at commit `98f4cde` (the merge of PR 1), not as intended. Where
+This describes the repository as it is at commit `b3b1091` (the merge of PR 1), not as intended. Where
 the README or other docs disagree with the code, this file follows the code and says so. Section 9
 lists everything that looks broken or untested.
 
@@ -265,7 +265,7 @@ Items marked **confirmed** were reproduced on this branch with a scratch copy of
    - `go_live.py` defaults to `results/answers-gemini.json` (`go_live.py:18`), which doesn't exist. Running
      `python evaluation/go_live.py` as the README says would overwrite the committed **NO-GO** `go-live.md` with NOT READY.
      The README never mentions the NO-GO result.
-   - The commit message of `f393941` says "14 of 18 answered correctly", but the committed summary says 14 of 20.
+   - The commit message of `69986e0` says "14 of 18 answered correctly", but the committed summary says 14 of 20.
    - The committed Gemini run includes 3 HTTP 503 errors (A09, A12, U04) graded as failures. `run_eval.py`
      has no retry, so the NO-GO is partly caused by Gemini outages rather than by the assistant's answers.
    - `docs/uat.md` case 17 still says "Not yet run". The user-stories review log is empty, although the

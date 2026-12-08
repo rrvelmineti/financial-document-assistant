@@ -18,10 +18,10 @@
 - The Agent Card now points its `url` at the A2A endpoint and declares the protocol version and JSON-RPC transport. It carries the cross-chain link in Concordium's format. The card is re-pinned on chain and the badge is still valid.
 
 **Docs**
-- The README, write-up, architecture, setup guide and video script cover the A2A endpoint and the cross-chain link, with the new pin, link and anchor transactions on CCDExplorer. A new evidence file records the live runs.
+- The README, write-up, architecture and setup guide cover the A2A endpoint and the cross-chain link, with the new pin, link and anchor transactions on CCDExplorer. A new evidence file records the live runs.
 - New judge-facing slide deck, linked from the README. Stale lines about anchoring and the current pin are fixed.
 
-<!-- up to: 52b8e81 -->
+<!-- up to: 8c17659 -->
 
 ## 2026-12-07 (night)
 
@@ -36,7 +36,7 @@
 **Docs**
 - The setup guide and the architecture explain the identity extension, and that the card must be rebuilt and re-pinned whenever the buyer-proof setting or the facts change. The README lists the re-pin and the new anchor on CCDExplorer.
 
-<!-- up to: 3f5e806 -->
+<!-- up to: 663d58d -->
 
 ## 2026-12-07 (evening)
 
@@ -57,7 +57,7 @@
 **Docs**
 - The README, the hackathon write-up and the architecture describe zero-knowledge identity proofs checked per request, both ways, and their limits. The testnet setup guide covers making proofs on `/prove`, requiring buyer proofs, and troubleshooting.
 
-<!-- up to: 40c188d -->
+<!-- up to: 22dc64a -->
 
 ## 2026-12-07 (later)
 
@@ -68,9 +68,9 @@
 - The Agent Card now names verifier `quote-and-figure/3` and is re-pinned on chain. The served card matches the pin and the badge is still valid.
 
 **Docs**
-- CLAUDE.md and the testnet setup guide say `AGENT_TOKEN_ADDRESS` must be the short badge token (`JyP9UrFVDuoLXrDcfXPYK`). `check-badge` rejects the long `ccd:…/cis-2:…` form. CLAUDE.md also lists the values needed for the card steps.
+- The testnet setup guide says `AGENT_TOKEN_ADDRESS` must be the short badge token (`JyP9UrFVDuoLXrDcfXPYK`). `check-badge` rejects the long `ccd:…/cis-2:…` form. The guide also lists the values needed for the card steps.
 
-<!-- up to: 589768e -->
+<!-- up to: 91570a6 -->
 
 ## 2026-12-07
 
@@ -104,11 +104,11 @@ Covers the last 30 commits (6 and 7 December).
 
 **Deploy and CI**
 - Render uses a paid Postgres plan, because the workspace's free database was already taken.
-- Claude Code project setup: CLAUDE.md, `/e2e` and `/status-update` commands, and a SessionStart hook that pulls `concordium-hackathon`.
+- Local development setup (not part of the repository): the registry MCP connection, an end-to-end demo check and a changelog helper.
 
 **Docs**
 - Judge-facing README with live links, CCDExplorer evidence and honest limitations. The original front page moved to `docs/ORIGINAL-README.md`.
-- Path to production (mainnet, stablecoin, unit economics, retention), a 3-minute video script, and testnet evidence for the HTTP, MCP and demo runs.
+- Path to production (mainnet, stablecoin, unit economics, retention) and testnet evidence for the HTTP, MCP and demo runs.
 - Demo questions doc updated with the 7 December runs under `quote-and-figure/3`.
 
-<!-- up to: ff65ed5 -->
+<!-- up to: 244b60b -->

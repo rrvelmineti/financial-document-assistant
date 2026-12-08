@@ -17,7 +17,7 @@ A full run costs the buyer 0.20 CCD. Fees are sponsored, so that is the only cos
 ## Extra question on /try
 
 The [`/try`](https://verifiedanswers-gateway.onrender.com/try) page shows the five questions above and this one as
-buttons. `npm run demo`, `buyer/src/questions.ts` and the video script keep the five. It shows the verifier's date
+buttons. `npm run demo` and `buyer/src/questions.ts` keep the five. It shows the verifier's date
 rule (see [below](#deposit-insurance-fund-net-income-2024-verified-since-quote-and-figure3-3-of-3)).
 
 | # | Question | Expected verdict | Charged | Source |
@@ -27,7 +27,7 @@ rule (see [below](#deposit-insurance-fund-net-income-2024-verified-since-quote-a
 ## How they were checked
 
 On 7 December 2026, after verifier `quote-and-figure/3` was deployed (engine release
-`c09c305232a1338523cd8011c894b1ee16bdc67f`), `npm run demo` ran three times against the live gateway, through the
+`876b4fa2045ec7010c270aa800bff97222060f22`), `npm run demo` ran three times against the live gateway, through the
 real buyer: registry lookup, badge check, x402 payment and audit-record check. Twice Gemini answered HTTP 503; those
 two questions came back `error` and free, and each was asked once more with `npm run ask`. Each question then gave
 the same verdict and billing outcome in all three runs. Every audit record re-hashed correctly (`hash ✓`, `commitment
@@ -107,7 +107,7 @@ After all runs (and the Deposit Insurance Fund runs below), `npm run audit:verif
 publicly; chain intact; head matches beeeafce2d8a98159ec175508a7d5cb29c2e95d853e41ad0273cf03c6194f3d8`, with 49 settled
 and 17 not charged, and the on-chain anchor of record #45 matching the chain.
 
-The previous check, on 6 December under `quote-and-figure/2` (release `06515165`), gave the same verdicts 3 of 3; its
+The previous check, on 6 December under `quote-and-figure/2` (release `1bf93237`), gave the same verdicts 3 of 3; its
 audit ids are in the git history of this file.
 
 ## Deposit Insurance Fund net income, 2024: verified since `quote-and-figure/3`, 3 of 3
