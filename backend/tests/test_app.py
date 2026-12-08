@@ -161,6 +161,43 @@ class DocumentTests(AppTestCase):
         with self.assertRaises(DocumentError):
             read_pages("a.pdf", report_pdf(), max_pages=2)
 
+    def test_password_protected_and_textless_pdfs_are_rejected(self):
+        from fpdf import FPDF
+        from pypdf import PdfReader, PdfWriter
+        writer = PdfWriter(clone_from=PdfReader(io.BytesIO(report_pdf())))
+        writer.encrypt("secret", algorithm="RC4-128")
+        locked = io.BytesIO()
+        writer.write(locked)
+        blank = FPDF()
+        blank.add_page()                                         # a page with no text layer, as from a scanner
+        self.client_with()
+        for name, data, message in [("locked.pdf", locked.getvalue(), "Password-protected PDFs are not supported."),
+                                    ("scan.pdf", bytes(blank.output()), "Scanned PDFs need OCR")]:
+            with self.subTest(name=name):
+                r = self.upload(data, name)
+                self.assertEqual(r.status_code, 400)
+                self.assertIn(message, r.json()["detail"])
+
+    def test_text_and_markdown_uploads(self):
+        self.client_with()
+        for name in ("notes.txt", "notes.md"):
+            with self.subTest(name=name):
+                r = self.upload(f"# {name}\nNet income: 3,260".encode(), name)
+                self.assertEqual(r.status_code, 201)
+                self.assertEqual((r.json()["document"]["pages"], r.json()["document"]["chunks"]), (1, 1))
+
+    def test_a_duplicate_stored_by_another_embedder_is_reindexed(self):
+        self.client_with()
+        store = self.client.app.state.store
+        first = self.upload().json()["document"]
+        with store.engine.begin() as conn:      # as if stored by another embedder and not re-embedded at start-up
+            conn.execute(text("UPDATE documents SET embedder = 'previous-embedder'"))
+        again = self.upload(name="again.pdf").json()
+        self.assertTrue(again["created"])
+        self.assertEqual(again["document"]["embedder"], HashingEmbedder.name)
+        self.assertEqual([d["id"] for d in store.list_documents()], [again["document"]["id"]])
+        self.assertEqual(store.stats()["passages_indexed"], first["chunks"])     # old vectors removed, new ones added
+
 
 class RetrievalTests(AppTestCase):
     def test_offline_embedder_finds_the_right_page(self):
