@@ -1,5 +1,28 @@
 # Changelog
 
+## 2026-12-08
+
+**Gateway**
+- New A2A endpoint at `/a2a`. It follows A2A 0.3 JSON-RPC (`message/send`) with the a2a-x402 v0.2 payment extension. A question opens a task that asks for payment, and the buyer pays inside the conversation. The gateway checks the buyer's identity proof and verifies the payment before it answers. It settles only a verified answer (`payment-completed`). A free answer comes back `payment-verified` with a "not billable" receipt, and the signed transfer is never submitted. The price, payment scheme and audit record match `/ask` and `/mcp`, and each record is marked "via A2A".
+- Interoperability with Google's official A2A JavaScript client (`@a2a-js/sdk`) is covered by tests, along with the cases of no payment, a bad proof, a billable answer that settles and a free one that doesn't.
+- The dashboard shows the agent's cross-chain link: its EVM address, checked on chain, with a CCDExplorer link.
+- `/try` offers the Deposit Insurance Fund question as a sixth button.
+- The audit head is anchored on chain again after the re-pin (record #98). `audit:verify` finds all four anchors match the chain.
+
+**Buyer**
+- `npm run a2a-ask -- --demo` makes the same purchase over A2A with the official client: registry, card hash, badge, the seller's proof, then one charged and one free question.
+- Before paying, the A2A buyer checks the card's cross-chain link on chain and prints the linked EVM address. It refuses a card whose link doesn't match the chain.
+
+**Registry and Agent Card**
+- A CIS-8 cross-chain link connects an EVM address to the seller's Concordium account and is set as agent 1843's external reference (two testnet transactions). The key is a demonstration key: it was generated for this link, used only to sign, and then discarded.
+- The Agent Card now points its `url` at the A2A endpoint and declares the protocol version and JSON-RPC transport. It carries the cross-chain link in Concordium's format. The card is re-pinned on chain and the badge is still valid.
+
+**Docs**
+- The README, write-up, architecture, setup guide and video script cover the A2A endpoint and the cross-chain link, with the new pin, link and anchor transactions on CCDExplorer. A new evidence file records the live runs.
+- New judge-facing slide deck, linked from the README. Stale lines about anchoring and the current pin are fixed.
+
+<!-- up to: 52b8e81 -->
+
 ## 2026-12-07 (night)
 
 **Gateway**
