@@ -85,7 +85,7 @@ stateless) through the x402 MCP transport (`@x402/mcp`), with the same Concordiu
    pins a seller (`AGENT_TOKEN_ADDRESS`) or keeps an allowlist (`TRUSTED_SELLERS`). The public `/try` demo buyer is
    always pinned to the gateway's own token.
 
-**Zero-knowledge identity proofs, checked per request, both ways.** Every Concordium account comes from an identity verified by an identity provider; Concordium Web3 ID lets the account's owner prove facts about that identity without revealing it.
+**Zero-knowledge identity proofs, both ways.** The local checks run on every request; Concordium's hosted verifier is asked once per proof file and its acceptance reused for 10 minutes (`VERIFIER_CACHE_SECONDS`), so it is not on the path of every paid call. Every Concordium account comes from an identity verified by an identity provider; Concordium Web3 ID lets the account's owner prove facts about that identity without revealing it.
 - The seller publishes a proof at `/.well-known/concordium-proof.json`: the owner of the payTo account is 18 or over. It is bound to this gateway's origin and payTo (`sha256("concordium-x402-seller-proof:v1|<network>|<origin>|<payTo>")`, the binding proposed in x402 issue #4182). Before signing, the buyer has Concordium's hosted testnet verifier check it, and checks the binding, the identity provider, the facts and that the credential belongs to the payTo account. Missing or invalid: `seller_identity_not_verified`, nothing signed.
 - The gateway asks the same of the buyer. Its 402 declares the `concordium-buyer-proof` extension, and the buyer attaches its proof, bound to its own account. An `onBeforeVerify` hook checks it before the facilitator verifies or settles: no proof is `buyer_proof_required`, any failed check is `buyer_proof_invalid`, and the buyer pays nothing. Live with `REQUIRE_BUYER_PROOF=1`.
 - Proofs are made on the gateway's `/prove` page with the Concordium Wallet for Web. Only range proofs are used: no name, date of birth or nationality is revealed, and the audit record stores only `buyer_proof: verified`, `missing` or `invalid`.
@@ -109,7 +109,7 @@ Our difference:
 - every answer is checked against its source before it is sold;
 - there is no charge when the check fails;
 - the seller is a Concordium-verified agent (registry entry, pinned card, badge);
-- both sides prove facts about their identity in zero knowledge, checked per request with Concordium's verifier;
+- both sides prove facts about their identity in zero knowledge, checked with Concordium's verifier;
 - every answer has a hash-chained audit record, and the chain head is anchored on Concordium at checkpoints
   (`npm run audit:anchor`, checked by `npm run audit:verify`).
 

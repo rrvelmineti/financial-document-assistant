@@ -60,6 +60,7 @@ const baseConfig: Config = {
   badgeCheckUrl: "https://badge.test", demoBuyerAddress: "", adminToken: "", trustedRegistry: parseRegistry(DEFAULT_TRUSTED_REGISTRY),
   demoFaultInjection: false, proofFacts: ["adult"], verifierUrl: "https://verifier.test/v0/verify", sellerProofPath: "", anchor: null,
   requireBuyerProof: true,
+  verifierCacheSeconds: 0, // these tests count verifier calls per request; caching is tested on its own below
 } as Config;
 
 /** Stands in for the Concordium client scheme: a signed sponsored transaction from `sender`. */
@@ -185,7 +186,7 @@ describe("POST /ask with REQUIRE_BUYER_PROOF=1", () => {
     expect(verifyChain(await audit.list(0, 1000))).toMatchObject({ ok: true });
   });
 
-  it("checks every request (no cache): two paid questions, two verifier calls", async () => {
+  it("with VERIFIER_CACHE_SECONDS=0, asks the verifier on every request: two paid questions, two verifier calls", async () => {
     await askHttp(buyerProof());
     await askHttp(buyerProof());
     expect(verifier.calls).toHaveLength(2);
@@ -251,6 +252,40 @@ describe("the real demo buyer proof (buyer/proofs/demo-buyer.json)", () => {
       expect([fac.verified.length, fac.settled.length]).toEqual([1, 1]);
     } finally {
       await new Promise<void>((resolve) => srv.close(() => resolve()));
+    }
+  });
+});
+
+describe("the hosted verifier's answer is cached (VERIFIER_CACHE_SECONDS)", () => {
+  it("asks the verifier once per proof, still checks binding and account on every call, and asks again after expiry", async () => {
+    let now = TODAY.getTime();
+    const v = fakeVerifier(() => "ok");
+    const fac = new FakeFacilitator();
+    const store = new MemoryAuditStore();
+    const app = createApp({
+      config: { ...baseConfig, verifierCacheSeconds: 60 }, facilitator: fac, audit: store, engineFetch, agentCard: null,
+      badgeFetch: (async () => new Response("{}")) as typeof fetch, prove: { verifierFetch: v.fetchImpl, now: () => new Date(now) },
+    });
+    const s = await new Promise<Server>((resolve) => { const x = app.listen(0, () => resolve(x)); });
+    const url = `http://127.0.0.1:${(s.address() as AddressInfo).port}`;
+    const ask = (proof: ProofFile, sender = BUYER) => {
+      const client = new x402Client().register(NETWORK, scheme(sender) as never).registerExtension(attach(proof)).setSpendControls({ allowedAssets: [{ network: NETWORK, asset: "CCD" }] });
+      return wrapFetchWithPayment(fetch, client)(`${url}/ask`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ question: "verified: net income?" }) });
+    };
+    try {
+      const proof = buyerProof();
+      expect((await ask(proof)).status).toBe(200);
+      expect((await ask(proof)).status).toBe(200);
+      expect(v.calls).toHaveLength(1); // the second call reused the acceptance
+      // The same, cached proof presented by another account still fails: the account check is not cached.
+      const stolen = await ask(proof, OTHER_ACCOUNT);
+      expect(stolen.status).toBe(402);
+      expect(fac.settled).toHaveLength(2);
+      now += 61_000; // past the cache's lifetime: asked again
+      expect((await ask(proof)).status).toBe(200);
+      expect(v.calls).toHaveLength(2);
+    } finally {
+      await new Promise<void>((resolve) => s.close(() => resolve()));
     }
   });
 });

@@ -378,7 +378,9 @@ buyer                                gateway                               verif
 - The same hook runs on the MCP tool's own resource server, so `/mcp` declares and enforces the same requirement.
 - An abort returns a fresh 402 (MCP: a PaymentRequired result) whose `error` is the reason. The facilitator is
   never called, so a refused buyer's signed transfer is never verified or submitted.
-- Every request is checked; nothing is cached. The handler learns that a payment's proof passed through a one-time
+- Every request runs the local checks (binding, issuer, facts as of today, account). Concordium's hosted verifier
+  is asked once per proof file and its acceptance reused for `VERIFIER_CACHE_SECONDS` (default 600; 0 asks every
+  time); refusals and timeouts are never cached. The handler learns that a payment's proof passed through a one-time
   marker keyed by the payment payload's hash.
 - Audit: the full and public halves of the record carry `buyer_proof: "verified" | "missing" | "invalid"` and
   nothing else about the proof. A refusal writes its own record (status `buyer_proof_required` or

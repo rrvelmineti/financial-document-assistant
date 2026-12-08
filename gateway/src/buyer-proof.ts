@@ -17,7 +17,7 @@ import type { PaymentPayload } from "@x402/core/types";
 import type { AuditRecord, AuditStore, BuyerProofOutcome } from "./audit.js";
 import { auditBase, emptyResult, payerOf, paymentFields, QUESTION_MAX, type Transport } from "./ask.js";
 import type { Config } from "./config.js";
-import { BUYER_PROOF_EXTENSION, BUYER_PROOF_TYPE, type ProofFile, TESTNET_ISSUERS, verifyProof } from "./identity.js";
+import { BUYER_PROOF_EXTENSION, BUYER_PROOF_TYPE, type ProofFile, TESTNET_ISSUERS, verifierCache, verifyProof } from "./identity.js";
 
 export const BUYER_PROOF_REQUIRED = "buyer_proof_required";
 export const BUYER_PROOF_INVALID = "buyer_proof_invalid";
@@ -100,6 +100,9 @@ function requestOf(transport: Transport, transportContext: unknown): { question:
 export function buyerProofGate({ config, audit, verifierFetch = fetch, now = () => new Date() }: GateDeps) {
   const verified = new Map<string, number>();
   const TTL_MS = 10 * 60 * 1000;
+  // The buyer presents the same proof file on every call: Concordium's hosted verifier is asked once per proof and
+  // its acceptance reused for VERIFIER_CACHE_SECONDS. The binding, facts-as-of-today and account checks still run per call.
+  const cache = verifierCache((config.verifierCacheSeconds ?? 600) * 1000, () => now().getTime());
 
   async function refuse(transport: Transport, ctx: HookContext, outcome: Exclude<BuyerProofOutcome, "verified">, detail: string): Promise<Abort> {
     const reason = outcome === "missing" ? BUYER_PROOF_REQUIRED : BUYER_PROOF_INVALID;
@@ -123,7 +126,7 @@ export function buyerProofGate({ config, audit, verifierFetch = fetch, now = () 
     if (!proof) return refuse(transport, ctx, "missing", `this gateway requires a zero-knowledge identity proof (${config.proofFacts.join(", ")}) in the ${BUYER_PROOF_EXTENSION} extension`);
     if (!payer) return refuse(transport, ctx, "invalid", "the payment names no paying account");
     const r = await verifyProof(proof, {
-      role: "buyer", network: config.network, account: payer, facts: config.proofFacts, today: now(), verifierUrl: config.verifierUrl, fetchImpl: verifierFetch,
+      role: "buyer", network: config.network, account: payer, facts: config.proofFacts, today: now(), verifierUrl: config.verifierUrl, fetchImpl: verifierFetch, cache,
     });
     if (!r.ok) return refuse(transport, ctx, "invalid", r.reason);
     const t = Date.now();

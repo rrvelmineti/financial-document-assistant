@@ -18,6 +18,9 @@ describe("config", () => {
     expect(loadConfig(base).requireBuyerProof).toBe(false);
     expect(loadConfig({ ...base, REQUIRE_BUYER_PROOF: "1" }).requireBuyerProof).toBe(true);
     expect(loadConfig({ ...base, REQUIRE_BUYER_PROOF: "true" }).requireBuyerProof).toBe(false);
+    expect(loadConfig(base).verifierCacheSeconds).toBe(600);
+    expect(loadConfig({ ...base, VERIFIER_CACHE_SECONDS: "0" }).verifierCacheSeconds).toBe(0);
+    expect(() => loadConfig({ ...base, VERIFIER_CACHE_SECONDS: "-5" })).toThrow(/VERIFIER_CACHE_SECONDS/);
     expect(loadConfig({ ...base, REQUIRE_BUYER_PROOF: "0" }).requireBuyerProof).toBe(false);
   });
 

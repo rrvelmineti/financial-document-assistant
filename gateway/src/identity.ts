@@ -15,6 +15,11 @@
  * Concordium's hosted testnet verifier check the cryptography against the chain (it does NOT check the challenge,
  * the statements or the issuer: we do), and that the credential belongs to the expected account.
  *
+ * The hosted verifier's answer can be cached (verifierCache): the same proof file is presented on every paid call,
+ * and its cryptography does not change. The local checks (binding, issuer, facts as of today, account) still run on
+ * every call; only the network round trip is reused, for at most the cache's lifetime, so a credential revoked on
+ * chain is noticed within that time.
+ *
  * The same module is in gateway/src/identity.ts and buyer/src/identity.ts (the packages share no code): keep
  * the two identical (a test in each package checks this).
  */
@@ -199,8 +204,41 @@ export interface VerifyOptions {
   verifierUrl?: string;
   fetchImpl?: typeof fetch;
   timeoutMs?: number;
+  /** Reuse the hosted verifier's answer for a proof it already accepted (see verifierCache). */
+  cache?: VerifierCache;
   /** Optional lookup for credentials that are not the account's first (gRPC getAccountInfo by credential id). */
   accountOfCred?: (credIdHex: string) => Promise<string | null>;
+}
+
+/** Accepted proofs by the SHA-256 of their presentation: what the hosted verifier said, and when. */
+export interface VerifierCache {
+  get(key: string): string | undefined;
+  set(key: string, detail: string): void;
+  readonly size: number;
+}
+
+/**
+ * An in-memory cache of the hosted verifier's acceptances, each kept for `ttlMs` (default 10 minutes). Only
+ * acceptances are cached: a refusal or an unreachable verifier is asked again next time. At most `max` entries.
+ */
+export function verifierCache(ttlMs = 10 * 60_000, now: () => number = Date.now, max = 1000): VerifierCache {
+  const entries = new Map<string, { detail: string; until: number }>();
+  return {
+    get(key) {
+      const e = entries.get(key);
+      if (!e) return undefined;
+      if (e.until <= now()) return void entries.delete(key);
+      return e.detail;
+    },
+    set(key, detail) {
+      if (ttlMs <= 0) return;
+      if (entries.size >= max) entries.delete(entries.keys().next().value as string);
+      entries.set(key, { detail, until: now() + ttlMs });
+    },
+    get size() {
+      return entries.size;
+    },
+  };
 }
 
 function networkName(caip2: string): string | null {
@@ -271,9 +309,11 @@ export async function verifyProof(file: unknown, o: VerifyOptions): Promise<Proo
 
   // Concordium's hosted verifier: the zero-knowledge proofs, the credential on chain and active, the network.
   const url = o.verifierUrl || DEFAULT_VERIFIER_URL;
-  let verified = false;
-  let detail = "";
-  try {
+  const cacheKey = sha256Hex(`${url}|${JSON.stringify(canonical(presentation))}`);
+  const cached = o.cache?.get(cacheKey);
+  let verified = cached !== undefined;
+  let detail = cached !== undefined ? `${cached} (cached)` : "";
+  if (!verified) try {
     const res = await (o.fetchImpl ?? fetch)(url, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
@@ -287,7 +327,11 @@ export async function verifyProof(file: unknown, o: VerifyOptions): Promise<Proo
       const cs = body.credentialStatements ?? [];
       if (body.challenge !== challenge) detail = "the verifier's answer is for another challenge";
       else if (cs.length !== 1 || cs[0].id !== vc.credentialSubject.id || !sameJson(cs[0].statement, statements)) detail = "the verifier's answer is for other statements";
-      else ((verified = true), (detail = `Concordium's testnet verifier checked the proofs at block ${String(body.block ?? "?").slice(0, 16)}…`));
+      else {
+        verified = true;
+        detail = `Concordium's testnet verifier checked the proofs at block ${String(body.block ?? "?").slice(0, 16)}…`;
+        o.cache?.set(cacheKey, detail);
+      }
     }
   } catch (e) {
     detail = `the verifier could not be reached (${e instanceof Error ? e.message : String(e)})`;

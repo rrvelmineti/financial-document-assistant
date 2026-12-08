@@ -72,6 +72,8 @@ export interface Config {
   requireBuyerProof: boolean;
   /** CONCORDIUM_VERIFIER_URL: Concordium's Web3 ID verifier (default: the hosted testnet one). */
   verifierUrl: string;
+  /** How long an accepted buyer proof's hosted-verifier result is reused (seconds; 0 = never). */
+  verifierCacheSeconds?: number;
   /** SELLER_PROOF_PATH: the seller's identity proof made on /prove, served at /.well-known/concordium-proof.json. */
   sellerProofPath: string;
 }
@@ -80,6 +82,14 @@ function required(env: NodeJS.ProcessEnv, name: string): string {
   const value = env[name]?.trim();
   if (!value) throw new Error(`${name} must be set.`);
   return value;
+}
+
+/** VERIFIER_CACHE_SECONDS: a whole number of seconds, 0 to 86400; default 600. */
+function cacheSeconds(raw: string | undefined): number {
+  const v = raw?.trim();
+  if (!v) return 600;
+  if (!/^\d+$/.test(v) || Number(v) > 86_400) throw new Error("VERIFIER_CACHE_SECONDS must be a whole number of seconds from 0 to 86400.");
+  return Number(v);
 }
 
 function positiveMs(env: NodeJS.ProcessEnv, name: string, fallback: number): number {
@@ -138,6 +148,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
     proofFacts: parseFacts(env.PROOF_FACTS),
     requireBuyerProof: env.REQUIRE_BUYER_PROOF?.trim() === "1",
     verifierUrl: env.CONCORDIUM_VERIFIER_URL?.trim() || DEFAULT_VERIFIER_URL,
+    verifierCacheSeconds: cacheSeconds(env.VERIFIER_CACHE_SECONDS),
     sellerProofPath: resolve(env.SELLER_PROOF_PATH?.trim() || "concordium-proof.json"), // relative to gateway/
   };
 }
