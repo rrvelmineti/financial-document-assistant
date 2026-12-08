@@ -108,7 +108,7 @@ def create_app(settings=None, opener=None):
 
     @app.get("/api/review-queue")
     def review_queue(limit: int = 50):
-        """Withheld and not-found answers that a person has not reviewed yet."""
+        """Withheld, not-found and error outcomes that a person has not reviewed yet."""
         return [public(q) for q in store.review_queue(max(1, min(limit, 500)))]
 
     @app.post("/api/reviews/{question_id}", status_code=201)

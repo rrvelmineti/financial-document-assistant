@@ -58,8 +58,9 @@ reviews = Table(
     Column("reviewed_at", DateTime(timezone=True), nullable=False),
 )
 
-# Outcomes a person must look at before the business relies on them.
-NEEDS_REVIEW = ("unverified", "not_found")
+# Outcomes a person must look at before the business relies on them. An `error` (Gemini unreachable or
+# unusable) gave the user no answer at all, so a reviewer sees it too.
+NEEDS_REVIEW = ("unverified", "not_found", "error")
 # What a reviewer can decide about one of them.
 REVIEW_DECISIONS = ("confirmed_gap", "answer_found", "retrieval_miss", "document_missing", "other")
 
@@ -225,7 +226,8 @@ class Store:
             return dict(conn.execute(select(documents.c.id, documents.c.sha256).where(documents.c.id.in_(ids))).all())
 
     def review_queue(self, limit=50):
-        """Questions whose answer was withheld or not found, and that no one has reviewed yet (oldest first)."""
+        """Questions whose answer was withheld, not found or failed with an error, and that no one has reviewed
+        yet (oldest first)."""
         with self.engine.connect() as conn:
             rows = conn.execute(
                 select(questions.c.id, questions.c.asked_at, questions.c.question, questions.c.status, questions.c.model)
@@ -277,6 +279,8 @@ class Store:
             "answered_share": share(by_status.get("answered", 0)),
             "withheld_share": share(by_status.get("unverified", 0)),
             "not_found_share": share(by_status.get("not_found", 0)),
+            "errors": by_status.get("error", 0),
+            "error_share": share(by_status.get("error", 0)),
             "median_latency_ms": latencies[len(latencies) // 2] if latencies else None,
             "needs_review": needs,
             "reviewed": sum(reviewed.values()),

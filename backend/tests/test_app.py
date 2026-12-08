@@ -730,6 +730,40 @@ class GeminiRetryTests(unittest.TestCase):
         self.assertEqual(r["status"], "answered")
 
 
+class ErrorOutcomeTests(AppTestCase):
+    """When Gemini fails, the question gets the `error` status, is logged, and reaches a reviewer."""
+
+    def setUp(self):
+        super().setUp()
+        patcher = mock.patch.object(gemini, "sleep")
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
+    def ask_with(self, *steps, question="What was net income?"):
+        self.client = TestClient(create_app(self.settings, scripted_opener(*steps)))
+        self.upload()
+        return self.client.post("/api/ask", json={"question": question})
+
+    def test_an_error_is_returned_with_its_reason_and_the_passages(self):
+        r = self.ask_with(http_error(403))
+        self.assertEqual(r.status_code, 200)
+        body = r.json()
+        self.assertEqual((body["status"], body["answer"], body["citations"]), ("error", None, []))
+        self.assertIn("HTTP 403", body["reason"])
+        self.assertTrue(body["passages"])
+
+    def test_errors_wait_for_review_and_are_counted_in_the_usage_report(self):
+        """Known issue 8: error outcomes were logged but not in the review queue or the usage report."""
+        self.ask_with(http_error(503), http_error(503))
+        queue = self.client.get("/api/review-queue").json()
+        self.assertEqual([q["status"] for q in queue], ["error"])
+        u = self.client.get("/api/usage").json()
+        self.assertEqual((u["errors"], u["error_share"], u["needs_review"], u["awaiting_review"]), (1, 1.0, 1, 1))
+        r = self.client.post(f"/api/reviews/{queue[0]['id']}", json={"decision": "other", "reviewer": "a"})
+        self.assertEqual(r.status_code, 201)
+        self.assertEqual(self.client.get("/api/usage").json()["awaiting_review"], 0)
+
+
 class RenamedEmbedder(HashingEmbedder):
     """Same vectors as the hashing embedder under another name, as if the document came from another embedder."""
     name = "previous-embedder"
