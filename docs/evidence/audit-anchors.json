@@ -25,5 +25,14 @@
     "sender": "2z8naD6nBRhyKWaXTvk1xS68EbjEUyhgFWbkDFbWWjCmUKQH2U",
     "anchored_at": "2026-12-07T23:03:23.164Z",
     "note": "after re-pin (card identity extension, buyer proofs required)"
+  },
+  {
+    "gateway": "https://verifiedanswers-gateway.onrender.com",
+    "seq": 98,
+    "head": "952c555a80042ed5d3137cc6450c9c1947ce3b0e8d606ce64ea70a67d75c8264",
+    "tx": "7ba9fb248c31d9f4d2f69aa3dddb3ba169ea99b4e88d69563820c319940fc48e",
+    "sender": "2z8naD6nBRhyKWaXTvk1xS68EbjEUyhgFWbkDFbWWjCmUKQH2U",
+    "anchored_at": "2026-12-08T04:13:09.124Z",
+    "note": "after re-pin (A2A endpoint, CIS-8 link)"
   }
 ]

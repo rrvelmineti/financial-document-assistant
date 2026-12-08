@@ -74,12 +74,14 @@ sequenceDiagram
 | Component | What it does here | Where in the code |
 | --- | --- | --- |
 | **Agent Registry (CIS-8004, contract `<12802,0>`)** | The seller is minted as agent `1843`; the card's hash is pinned with `setAgentURI`; the buyer discovers the seller here, and `agentWallet` is the only address it will pay. | [`gateway/scripts/register.ts`](gateway/scripts/register.ts), [`gateway/scripts/pin.ts`](gateway/scripts/pin.ts), [`buyer/src/registry.ts`](buyer/src/registry.ts), [`buyer/src/pay.ts`](buyer/src/pay.ts) |
-| **Agent Card** (ERC-8004 + A2A) | Describes the service, price, x402 endpoint and MCP endpoint. Served byte for byte so its hash matches the chain. | [`gateway/agent-card.json`](gateway/agent-card.json), built by [`gateway/scripts/make-card.ts`](gateway/scripts/make-card.ts), served by [`gateway/src/app.ts`](gateway/src/app.ts) |
+| **Agent Card** (ERC-8004 + A2A) | Describes the service, price, x402, MCP and A2A endpoints (`url` → `/a2a`) and the CIS-8 link. Served byte for byte so its hash matches the chain. | [`gateway/agent-card.json`](gateway/agent-card.json), built by [`gateway/scripts/make-card.ts`](gateway/scripts/make-card.ts), served by [`gateway/src/app.ts`](gateway/src/app.ts) |
 | **Verified by Concordium badge** | Built into the card with `build_agent_badge`. The buyer checks it locally and with the hosted `check_badge`; the dashboard shows its live status. | [`gateway/scripts/make-card.ts`](gateway/scripts/make-card.ts), [`gateway/scripts/check.ts`](gateway/scripts/check.ts), [`buyer/src/registry.ts`](buyer/src/registry.ts), [`gateway/src/dashboard.ts`](gateway/src/dashboard.ts) |
 | **x402, Concordium `exact` scheme** | The gateway's paywall, with an `onBeforeSettle` hook that skips settlement unless the answer is billable. Our own facilitator verifies and settles. | [`gateway/src/app.ts`](gateway/src/app.ts), [`gateway/src/billing.ts`](gateway/src/billing.ts), [`facilitator/src/app.ts`](facilitator/src/app.ts), [`buyer/src/pay.ts`](buyer/src/pay.ts) |
 | **Sponsored transactions** | Every payment is a V1 sponsored transfer. The facilitator pays the fee, but only for payments to our seller, in CCD, under a cap. | [`facilitator/src/app.ts`](facilitator/src/app.ts) (`policyViolation`), [`buyer/src/wallet.ts`](buyer/src/wallet.ts) |
 | **Hosted registry MCP** | All registry transactions are built with its `build_*` tools and signed locally. The buyer uses `search_agents`, `agent_by_token_address` and `check_badge`. | [`.mcp.json`](.mcp.json), [`gateway/scripts/lib.ts`](gateway/scripts/lib.ts), [`buyer/src/registry.ts`](buyer/src/registry.ts) |
 | **Paid MCP tool** | The same pay-on-verify service as the MCP tool `ask_verified`, over the x402 MCP transport. | [`gateway/src/mcp.ts`](gateway/src/mcp.ts), [`buyer/src/mcp-ask.ts`](buyer/src/mcp-ask.ts) |
+| **A2A endpoint (a2a-x402 v0.2)** | The same service as an A2A 0.3 JSON-RPC agent at `/a2a` (the card's `url`): `message/send` → `payment-required` → `payment-submitted` → `payment-completed`, or `payment-verified` with a `not_billable` receipt when the answer is free. Same price, scheme, buyer-proof check and audit record (`transport: a2a`). Interop is tested with the official `@a2a-js/sdk` client. | [`gateway/src/a2a.ts`](gateway/src/a2a.ts), [`buyer/src/a2a-pay.ts`](buyer/src/a2a-pay.ts), [`buyer/src/a2a-ask.ts`](buyer/src/a2a-ask.ts) |
+| **CIS-8 cross-chain link (contract `<12801,0>`)** | An EVM key is registered to the seller account with an EIP-191 proof and set as agent 1843's `external_reference`. The card carries it in Concordium's format; the dashboard and the A2A buyer check it on chain (`agent_of`, `owner_of_key`) and print the linked address. | [`gateway/scripts/link-evm.ts`](gateway/scripts/link-evm.ts), [`gateway/src/evm-link.ts`](gateway/src/evm-link.ts), [`buyer/src/evm-link.ts`](buyer/src/evm-link.ts) |
 | **Identity layer: zero-knowledge identity proofs (Concordium Web3 ID)** | ZK identity proofs are checked per request, both ways, with Concordium's hosted testnet verifier. The seller publishes a proof that the payTo account's owner is 18 or over; the buyer checks it before signing. The gateway requires the same of the buyer (`REQUIRE_BUYER_PROOF=1`, live) before the facilitator verifies or settles. Proofs are made on our `/prove` page with the Concordium Wallet for Web, bound to their use (x402 issue #4182: origin and payTo, or the paying account), and reveal nothing. The audit record stores only `buyer_proof: verified`. | [`gateway/src/identity.ts`](gateway/src/identity.ts), [`gateway/src/prove.ts`](gateway/src/prove.ts), [`gateway/src/buyer-proof.ts`](gateway/src/buyer-proof.ts), [`buyer/src/seller-identity.ts`](buyer/src/seller-identity.ts), [`buyer/src/buyer-proof.ts`](buyer/src/buyer-proof.ts) |
 
 The billing rule is one function: [`isBillable`](gateway/src/billing.ts) charges only when the status is
@@ -95,6 +97,7 @@ The services run on Render's free plan. The first request after 15 quiet minutes
 | **Try it: watch a real paid purchase in your browser, no terminal** (pick a question; every step streams live) | https://verifiedanswers-gateway.onrender.com/try |
 | Dashboard: agent, live badge status, latest 20 answers with charges and CCDExplorer links | https://verifiedanswers-gateway.onrender.com/dashboard |
 | MCP endpoint (tool `ask_verified`; MCP clients POST to it, so a browser shows 405) | https://verifiedanswers-gateway.onrender.com/mcp |
+| A2A endpoint (A2A 0.3 JSON-RPC, a2a-x402 v0.2; the card's `url`; A2A clients POST to it, so a browser shows 405) | https://verifiedanswers-gateway.onrender.com/a2a |
 | Agent Card | https://verifiedanswers-gateway.onrender.com/.well-known/agent-card.json |
 | Public badge check (expect `badge_valid: true`) | https://agent-registry-mcp.concordium.com/v1/check-badge/JyP9UrFVDuoLXrDcfXPYK?network=testnet |
 | Audit chain head | https://verifiedanswers-gateway.onrender.com/audit/head |
@@ -111,11 +114,16 @@ Agent id `1843`, token address `JyP9UrFVDuoLXrDcfXPYK`, registry contract `<1280
 | `register`: mint agent 1843 | [`2b9c8635…`](https://ccdexplorer.io/testnet/transaction/2b9c8635d58dd031569cf5ccd93bd5e06e68af4cc9c9c404a3fef740da639d90) |
 | `setAgentURI`: first pin of the card hash | [`6c7aedd2…`](https://ccdexplorer.io/testnet/transaction/6c7aedd2fc27338192893717372b9be623953aee70e34b2f373f3844591ce8fd) |
 | `setAgentURI`: re-pin after adding the MCP endpoint | [`ddc60281…`](https://ccdexplorer.io/testnet/transaction/ddc602816ba44ca284bbd6c7e2abe8626819f77103a62b02f1a9a5ccfff943a2) |
-| `setAgentURI`: re-pin with the Concordium identity extension (seller proof, buyer proofs required; current card, sha256 `4ebdc8ad…`) | [`94520077…`](https://ccdexplorer.io/testnet/transaction/94520077d1bff445f153826e7cd330e62bd022d964cd776d61ba256ccdb80b2a) |
+| `setAgentURI`: re-pin with the Concordium identity extension (seller proof, buyer proofs required; card sha256 `4ebdc8ad…`) | [`94520077…`](https://ccdexplorer.io/testnet/transaction/94520077d1bff445f153826e7cd330e62bd022d964cd776d61ba256ccdb80b2a) |
 | Audit head anchored on chain after that re-pin (record #86) | [`c6c7a471…`](https://ccdexplorer.io/testnet/transaction/c6c7a4716aafbc06298058e3fbb6232b417092968c4361eb2e26827b1badac21) |
+| CIS-8 `registerExternalKey` (contract `<12801,0>`): links EVM `eip155:11155111:0x886abD6e…` to the seller account (demonstration key, generated for this link and then discarded) | [`436cacdf…`](https://ccdexplorer.io/testnet/transaction/436cacdfc200a7327f812f992a2b8cd6fefb2e14ee384411cd9475df115b0afe) |
+| CIS-8004 `setExternalReference`: that CIS-8 key becomes agent 1843's external reference | [`d902cde6…`](https://ccdexplorer.io/testnet/transaction/d902cde6f888b737c34ba52c80ae1f332ec8b7135b71fb5015485dbab426784b) |
+| `setAgentURI`: re-pin with the A2A endpoint (card `url` → `/a2a`, a2a-x402 v0.2) and the CIS-8 link block (**current card**, sha256 `283ef4c0…`) | [`242f4880…`](https://ccdexplorer.io/testnet/transaction/242f4880d777beae0a7b81076d207c5f2b75e3d26f1de5d5cfaa4931c10c5546) |
+| Audit head anchored on chain after that re-pin (record #98) | [`7ba9fb24…`](https://ccdexplorer.io/testnet/transaction/7ba9fb248c31d9f4d2f69aa3dddb3ba169ea99b4e88d69563820c319940fc48e) |
 | Paid answer over HTTP: DIF net income 2024 (verifier `/1`; today's strict `/2` withholds it, see below) | [`9f8e2e34…`](https://ccdexplorer.io/testnet/transaction/9f8e2e34db31de1eee83730ef0a8f8e0e805a76807e036304a96c60aa4e3e701) |
 | Paid answer over HTTP: US budget deficit FY2025 | [`071efd75…`](https://ccdexplorer.io/testnet/transaction/071efd7573e18865035865cf3bd89faa328da11f02c74adc60245725e1876e66) |
 | Paid answer over MCP: US budget deficit FY2025 | [`610cb845…`](https://ccdexplorer.io/testnet/transaction/610cb845ece25ce92b60e425a44c3e97df2ebf6bbd408ea65aad5fdcf64b452b) |
+| Paid answer over A2A (`message/send`, a2a-x402 v0.2, official `@a2a-js/sdk` client): US budget deficit FY2025, against the re-pinned card ([audit #97](https://verifiedanswers-gateway.onrender.com/audit/0a8bd70f-bb2a-4988-a640-bcee67a736fd)) | [`aee09706…`](https://ccdexplorer.io/testnet/transaction/aee097066b011a0119310f48370fda4de28a7577a45318fc7994f6a3e0de3c08) |
 | Latest `npm run demo` (7 Dec): budget deficit, first of four paid answers | [`368ef91d…`](https://ccdexplorer.io/testnet/transaction/368ef91d02acf63ca971a795de3687df1170e46dc6f61abe946f3e1f66e88c90) |
 | Paid answer with both identity proofs checked (seller proof, then the buyer's proof required by the gateway): budget deficit, 7 Dec ([audit #78](https://verifiedanswers-gateway.onrender.com/audit/89d82fca-dea0-4343-aa09-151a2c0e3ff3), `buyer_proof: verified`) | [`48a7526d…`](https://ccdexplorer.io/testnet/transaction/48a7526dedc7c4ed05fb6bbc845b7844f5de0800b85721d2d619899a2100aa38) |
 | Paid answer over HTTP: debt-to-GDP FY2025 | [`d5fa6eb5…`](https://ccdexplorer.io/testnet/transaction/d5fa6eb5f15e8cc7c2cbd501e350cc0065be29aafff0fcabb6d2754918ac7f35) |
@@ -163,6 +171,13 @@ npm run mcp-ask -- --demo
 ```
 
 The same purchase as an MCP client: tool `ask_verified` at `/mcp`, one charged and one free question.
+
+```bash
+npm run a2a-ask -- --demo
+```
+
+The same purchase as an A2A client (official `@a2a-js/sdk`): `message/send` at `/a2a`, one charged and one free
+question. It also checks the card's CIS-8 link on chain and prints the linked EVM address.
 
 ```bash
 npm run demo -- --negative

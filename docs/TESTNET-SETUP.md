@@ -138,6 +138,21 @@ If gRPC to the node on port 20000 is blocked (for example in a cloud session beh
 
 If you later change `PUBLIC_URL`, the price or the card text, repeat steps 2 to 5. Any change to the card changes its hash.
 
+6. **Optional: link an EVM key to the seller account (CIS-8) and attach it to the agent.**
+
+   ```bash
+   CCD_SUBMIT=wallet-proxy AGENT_ID=1843 npm run link-evm                                  # dry run: submits nothing
+   CCD_SUBMIT=wallet-proxy AGENT_ID=1843 npm run link-evm -- --confirm-file /tmp/link.ok   # dry run, then waits
+   echo "SUBMIT <payload id>" > /tmp/link.ok                                               # from another terminal
+   ```
+
+   It generates a demonstration EVM key in memory (never printed or written), checks the CIS-8 canonical bytes from
+   the hosted MCP against its own build from the spec, signs them with `personal_sign`, recovers the key, and shows
+   both payloads. On `SUBMIT <payload id>` it sends two transactions with the seller key: CIS-8 `registerExternalKey`
+   on `<12801,0>`, then CIS-8004 `setExternalReference` for the agent. It reads both back and writes
+   `docs/evidence/evm-link.json`. The key is gone when the process exits. Then repeat steps 2 to 5: `make-card` reads
+   the link from chain and puts it in the card's badge block (`externalReference`).
+
 ## 3b. Make the identity proofs on `/prove` (you, in Chrome)
 
 The gateway's `/prove` page asks your Concordium Wallet for Web for a zero-knowledge proof about the identity behind an
@@ -252,6 +267,24 @@ and calls `ask_verified` twice: a verified question (charged 0.05 CCD, with a se
 not in the documents (free: the tool returns `isError` with `charge 0`, and the signed transaction is never submitted).
 It re-hashes each audit record and exits non-zero if either outcome is wrong. `npm run mcp-ask -- "your question"`
 asks one question. The same `CCD_SUBMIT=wallet-proxy` and `WARMUP_SECONDS` settings apply.
+
+### Over A2A
+
+The same answers are sold to A2A agents at `https://<gateway>/a2a` (A2A 0.3, JSON-RPC, `message/send`) with the
+a2a-x402 v0.2 extension (`https://github.com/google-agentic-commerce/a2a-x402/blob/main/spec/v0.2`, Standalone
+flow). The card's `url` is that endpoint (`preferredTransport: JSONRPC`, `protocolVersion: 0.3.0`). To buy over A2A:
+
+```bash
+npm run a2a-ask -- --demo
+```
+
+This finds the agent in the registry, checks the card hash and the badge, checks the seller's cross-chain link
+(CIS-8) on chain, checks the seller's identity proof, then talks to the card's `url` with the official A2A JS client
+(`@a2a-js/sdk`, v0.3 compat): the first `message/send` returns a task in `input-required` with
+`x402.payment.status: payment-required`; the buyer signs and sends `payment-submitted` with the same `taskId`. A
+verified answer ends `payment-completed` with the settlement receipt; a free one ends `payment-verified` with a
+`not_billable` receipt and the signed transaction is never submitted. Clients must send
+`X-A2A-Extensions: <a2a-x402 v0.2 URI>`.
 
 ### Negative test: sellers the buyer must refuse
 

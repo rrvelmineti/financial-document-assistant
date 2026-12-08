@@ -391,3 +391,35 @@ buyer                                gateway                               verif
   block. `npm run make-card` fetches it from the deployed gateway rather than rebuilding it, so the card cannot
   claim a requirement the gateway does not enforce. A test checks that the block states the same facts, verifier,
   issuers and network as the 402's declaration, and matches `render.yaml`.
+
+## 11. A2A endpoint (`gateway/src/a2a.ts`, buyer `src/a2a-pay.ts`, `src/a2a-ask.ts`)
+
+- `POST /a2a`: A2A 0.3 JSON-RPC. The a2a-x402 extension (v0.2, URI
+  `https://github.com/google-agentic-commerce/a2a-x402/blob/main/spec/v0.2`) is written against A2A 0.3, so the endpoint
+  speaks 0.3 (`message/send`, `kind`, `X-A2A-Extensions`). Requests that do not activate the extension are refused
+  (`-32600`); the response echoes it.
+- Standalone flow: `message/send` (question) → Task `input-required`, `x402.payment.status: payment-required`,
+  `x402.payment.required` = the same PaymentRequired as `/ask` and `/mcp` (exact scheme, price, payTo, buyer-proof
+  declaration). `message/send` with the `taskId`, `payment-submitted` and `x402.payment.payload` → buyer-proof gate
+  (`onBeforeVerify`) → facilitator verify → engine → settle only if billable → `payment-completed` with the receipt.
+  Free answers: task `completed`, `payment-verified`, receipt `{success: false, errorReason: "not_billable: <status>"}`,
+  charge 0 (the spec has no status for "verified, not charged"). Failures: `payment-failed` with `x402.payment.error`.
+- Tasks live in memory for 15 minutes; each is paid once (replays refused). Also `tasks/get`, `tasks/cancel`; streaming
+  and push notifications answer `-32004` / `-32003`.
+- Audit: one record per paid-for message in the same chain, `request.transport: "a2a"`, `method`, `task_id`.
+- Interop: `test/a2a-sdk.test.ts` runs the official `@a2a-js/sdk` 1.3.0 client (v0.3 compat) through the whole flow;
+  the buyer uses the same client live.
+
+## 12. Cross-chain link (CIS-8)
+
+- A demonstration EVM key (Sepolia namespace `eip155:11155111`, `secp256k1-compressed`) is registered to the seller
+  account in the CIS-8 External Key Registry `<12801,0>` (`registerExternalKey`, proof `ethereum-personal-sign` over
+  the CIS-8 canonical bytes) and set as agent 1843's CIS-8004 `external_reference` (`setExternalReference`).
+  Script: `gateway/scripts/link-evm.ts`; evidence: `docs/evidence/evm-link.json`. The key was generated in memory for
+  this link and discarded after signing.
+- Card: the Concordium badge block carries `params.externalReference` as `build_agent_card` emits it (`kind`,
+  `namespace`, `identifier` = EVM address, `contractAddress`) plus `keyType` and `publicKey` (Concordium docs example).
+  `make-card` reads the link from chain.
+- Dashboard: "Cross-chain link" row, read live (`agent_of` + `owner_of_key`), address derived from the on-chain key.
+- Buyer: `src/evm-link.ts` checks the card's block against `agent_of` and `owner_of_key` (Active, owned by the agent's
+  owner) and derives the address itself; a link the card claims and the chain does not confirm is refused.

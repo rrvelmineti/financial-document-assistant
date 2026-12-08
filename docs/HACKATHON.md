@@ -129,10 +129,13 @@ All on Concordium testnet. The [README](../README.md#live-links-testnet) has the
 - **Gateway:** https://verifiedanswers-gateway.onrender.com
 - **Agent Card:** https://verifiedanswers-gateway.onrender.com/.well-known/agent-card.json
 - **MCP endpoint:** https://verifiedanswers-gateway.onrender.com/mcp (tool `ask_verified`; MCP clients POST to it)
+- **A2A endpoint:** https://verifiedanswers-gateway.onrender.com/a2a (A2A 0.3 JSON-RPC `message/send`, a2a-x402 v0.2; the card's `url`)
 - **Badge check:** https://agent-registry-mcp.concordium.com/v1/check-badge/JyP9UrFVDuoLXrDcfXPYK?network=testnet
 - **CCDExplorer transactions:**
   - `register` (agent 1843): [2b9c8635…](https://ccdexplorer.io/testnet/transaction/2b9c8635d58dd031569cf5ccd93bd5e06e68af4cc9c9c404a3fef740da639d90)
-  - `setAgentURI`, current card: [94520077…](https://ccdexplorer.io/testnet/transaction/94520077d1bff445f153826e7cd330e62bd022d964cd776d61ba256ccdb80b2a)
+  - `setAgentURI`, current card (A2A endpoint, CIS-8 link): [242f4880…](https://ccdexplorer.io/testnet/transaction/242f4880d777beae0a7b81076d207c5f2b75e3d26f1de5d5cfaa4931c10c5546)
+  - CIS-8 link of a demonstration EVM key (generated for this link, then discarded): `registerExternalKey` [436cacdf…](https://ccdexplorer.io/testnet/transaction/436cacdfc200a7327f812f992a2b8cd6fefb2e14ee384411cd9475df115b0afe), `setExternalReference` [d902cde6…](https://ccdexplorer.io/testnet/transaction/d902cde6f888b737c34ba52c80ae1f332ec8b7135b71fb5015485dbab426784b)
+  - a settled payment over A2A: [aee09706…](https://ccdexplorer.io/testnet/transaction/aee097066b011a0119310f48370fda4de28a7577a45318fc7994f6a3e0de3c08) ([evidence](evidence/a2a-cis8-2026-12-07.md))
   - a settled payment for a verified answer: [368ef91d…](https://ccdexplorer.io/testnet/transaction/368ef91d02acf63ca971a795de3687df1170e46dc6f61abe946f3e1f66e88c90)
     (from the [7 December run](evidence/judge-demo-2026-12-07.md))
 - **Audit head:** https://verifiedanswers-gateway.onrender.com/audit/head
