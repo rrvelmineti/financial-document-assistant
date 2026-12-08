@@ -1,5 +1,20 @@
 # Changelog
 
+## 2026-12-08 (Concordium integration)
+
+**Identity**
+- New proof fact `not-sanctioned`: nationality and country of residence are both outside a sanctioned-country list, proved with two Web3 ID non-membership statements; nothing is revealed. The checker's list is `SANCTIONED_COUNTRIES` (default `BY,CU,IR,KP,RU,SY`, a demonstration list). `/prove?facts=adult,not-sanctioned` makes such proofs before the gateway requires them; the setup guide has the switch-over steps.
+- Concordium's hosted Web3 ID verifier is asked once per proof file and its acceptance reused for `VERIFIER_CACHE_SECONDS` (default 600). The binding, facts and account checks still run on every request.
+
+**Payments**
+- Stablecoin path: the buyer pays in `PRICE_ASSET` up to `MAX_PRICE` with token decimals from its own table; the facilitator caps each asset with `MAX_AMOUNTS`; prices and balances show in the configured asset. CCD stays the live price until the demo buyer holds a testnet PLT.
+
+**Audit**
+- `GET /audit/anchoring` names the accounts that anchor the chain. `audit:verify` finds the periodic job's anchors on chain from that account and checks them with the listed ones. The job reads its last anchor from chain at start-up, so a restart does not anchor the same head twice. `make-card` pins the anchoring account and states verifier `quote-and-figure/4`.
+
+**Demo**
+- The demo CLI and `/try` say how many citations a free answer had checked and why its quotes are not returned.
+
 ## 2026-12-08 (review fixes)
 
 **Pay on verify**

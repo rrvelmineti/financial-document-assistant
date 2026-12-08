@@ -221,5 +221,9 @@ not draw on the balance. Needs a small escrow contract or an off-chain balance a
 - [x] 2.2 TRUNCATE blocked
 - [x] 2.3 Audit: retries, `/health` counter, no settlement when the store is down (a middle path between (a) and (b))
 - [x] 3.x Pitch narrowed, CIS-8 dropped, limitations updated (slides PDF not regenerated)
-- [ ] 4 Video recorded and linked
-- [ ] 5.1–5.3 if time allows; 5.4–5.7 written into Path to mainnet
+- [ ] 4 Video recorded and linked (after deploy, re-pin and proof re-make)
+- [x] 5.1 Stablecoin path built and tested; live run waits for testnet PLT on the demo buyer
+- [x] 5.2 `not-sanctioned` fact built and tested; live switch needs new proofs made on `/prove`
+- [x] 5.3 Hosted-verifier answers cached per proof (`VERIFIER_CACHE_SECONDS`)
+- [x] 5.4 Anchoring account published, anchors discovered on chain, restart-safe job; needs a funded account
+- [x] 5.5–5.7 Written into PATH-TO-PRODUCTION §12 (memo link, reputation, prepaid credits)

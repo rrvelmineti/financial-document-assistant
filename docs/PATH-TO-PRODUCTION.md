@@ -118,3 +118,16 @@ with the evidence from the pilot.
 - Legal review: terms of sale for answers, data protection for uploaded documents, and whether a customer's use
   makes the system high-risk under the EU AI Act.
 - A registered company, which the grant requires.
+
+## 12. Deeper Concordium integration (roadmap)
+
+- **Payment ↔ audit link in the memo.** The facilitator already accepts `transferWithMemo`; the client scheme always
+  builds a plain transfer. A small client scheme could put a random request id in the memo (sent in the request body
+  too, recorded in the public half of the audit record), so a CCDExplorer transaction points back to its record. A
+  question hash would be guessable for short questions, so the id must be random. For PLTs the token transfer
+  operation has its own memo field.
+- **Reputation from verified outcomes.** Publish per-agent figures derived from the anchored audit chain (answers,
+  verified share, anchored head) in the Agent Card, or as registry feedback if the CIS-8004 registry adds an
+  ERC-8004-style reputation entry point, so buyers can choose sellers by verified rate, not only by badge.
+- **Prepaid credits or batched settlement** (see §5): one sponsored transfer funds many verified answers, so the fee
+  is paid once per batch; free answers never draw on the balance.
