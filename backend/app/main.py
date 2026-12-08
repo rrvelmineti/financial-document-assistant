@@ -60,7 +60,8 @@ def create_app(settings=None, opener=None):
 
     @app.get("/api/health")
     def health():
-        return {"ok": True, "ai_enabled": settings.ai_enabled, **store.stats()}
+        return {"ok": True, "ai_enabled": settings.ai_enabled, **store.stats(),
+                "max_upload_mb": settings.max_upload_mb, "max_pages": settings.max_pages, "top_k": settings.top_k}
 
     @app.get("/api/documents")
     def list_documents():

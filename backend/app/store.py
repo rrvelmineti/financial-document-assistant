@@ -2,6 +2,7 @@
 import hashlib
 import json
 import logging
+import statistics
 import threading
 from datetime import datetime, timezone
 
@@ -337,8 +338,8 @@ class Store:
         """Adoption and quality figures from the question log, for the weeks after go-live."""
         with self.engine.connect() as conn:
             by_status = dict(conn.execute(select(questions.c.status, func.count()).group_by(questions.c.status)).all())
-            latencies = sorted(r[0] for r in conn.execute(select(questions.c.latency_ms)
-                                                          .where(questions.c.latency_ms.is_not(None))))
+            latencies = [r[0] for r in conn.execute(select(questions.c.latency_ms)
+                                                    .where(questions.c.latency_ms.is_not(None)))]
             # Only reviews of outcomes that need one count, so awaiting_review never goes below zero. Reviews of
             # other questions are refused, but a database from before that rule may still hold some.
             reviewed = dict(conn.execute(select(reviews.c.decision, func.count())
@@ -361,7 +362,8 @@ class Store:
             "not_found_share": share(by_status.get("not_found", 0)),
             "errors": by_status.get("error", 0),
             "error_share": share(by_status.get("error", 0)),
-            "median_latency_ms": latencies[len(latencies) // 2] if latencies else None,
+            # The true median: the mean of the middle two for an even count (so it can end in .5).
+            "median_latency_ms": statistics.median(latencies) if latencies else None,
             "needs_review": needs,
             "reviewed": sum(reviewed.values()),
             "awaiting_review": needs - sum(reviewed.values()),

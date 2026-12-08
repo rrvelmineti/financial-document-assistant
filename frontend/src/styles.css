@@ -10,8 +10,9 @@
   --error: #a3261f;
   --focus: #1f5fbf;
 
-  --sans: "Public Sans", system-ui, -apple-system, "Segoe UI", sans-serif;
-  --serif: "Source Serif 4", Georgia, "Times New Roman", serif;
+  /* System fonts only: no request to a font host at page load. */
+  --sans: system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+  --serif: Charter, "Bitstream Charter", "Sitka Text", Cambria, Georgia, "Times New Roman", serif;
 
   /* Type scale: 1.25 ratio from a 16px base */
   --step--1: 0.8rem;

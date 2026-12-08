@@ -12,6 +12,12 @@ interface Props {
 
 const sizeLabel = (bytes: number) => (bytes > 1_000_000 ? `${(bytes / 1_000_000).toFixed(1)} MB` : `${Math.ceil(bytes / 1000)} KB`);
 
+/** The upload hint, with the limit the server reports (none is shown until it is known). */
+export function uploadHint(health: Pick<Health, "max_upload_mb"> | null): string {
+  const limit = health?.max_upload_mb;
+  return `PDF, TXT or MD${limit ? `, up to ${limit} MB` : ""}. Or drop files here.`;
+}
+
 export function DocumentPanel({ documents, health, excluded, onToggle, onChange }: Props) {
   const input = useRef<HTMLInputElement>(null);
   const [busy, setBusy] = useState<string | null>(null);
@@ -72,7 +78,7 @@ export function DocumentPanel({ documents, health, excluded, onToggle, onChange 
         <button type="button" className="button secondary" onClick={() => input.current?.click()} disabled={!!busy}>
           Add documents
         </button>
-        <span className="hint">PDF, TXT or MD, up to 25 MB. Or drop files here.</span>
+        <span className="hint">{uploadHint(health)}</span>
       </div>
       <p className="status-line" role="status" aria-live="polite">
         {busy ?? (message && <span className={message.kind === "error" ? "text-error" : undefined}>{message.text}</span>)}

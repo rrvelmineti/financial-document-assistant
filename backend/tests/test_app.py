@@ -624,6 +624,67 @@ class StrictVerifierTests(unittest.TestCase):
             load_settings({"VERIFY_MODE": "loose"})
 
 
+class LimitTests(AppTestCase):
+    """Known issue 12: upload limit, page limit and top_k can be set from the environment, and the web page
+    reads the upload limit from /api/health instead of hard-coding it."""
+
+    def with_env(self, **env):
+        self.settings = load_settings({"DATA_DIR": self.settings.data_dir.as_posix(), "GEMINI_API_KEY": "k",
+                                       "GEMINI_MODEL": "m", "EMBEDDER": "hashing",
+                                       "DATABASE_URL": self.settings.database_url, **env})
+        return self.client_with(*[{"found": False, "answer": "", "citations": []}] * 3)
+
+    def test_defaults(self):
+        s = load_settings({})
+        self.assertEqual((s.max_upload_mb, s.max_pages, s.top_k), (25, 600, 10))
+        s = load_settings({"MAX_UPLOAD_MB": " ", "TOP_K": ""})
+        self.assertEqual((s.max_upload_mb, s.top_k), (25, 10))
+
+    def test_limits_are_read_and_validated(self):
+        s = load_settings({"MAX_UPLOAD_MB": "5", "MAX_PAGES": "40", "TOP_K": " 4 "})
+        self.assertEqual((s.max_upload_mb, s.max_pages, s.top_k), (5, 40, 4))
+        for name, bad in [("MAX_UPLOAD_MB", "0"), ("MAX_UPLOAD_MB", "2.5"), ("MAX_PAGES", "-1"),
+                          ("MAX_PAGES", "lots"), ("TOP_K", "51"), ("TOP_K", "0")]:
+            with self.subTest(name=name, value=bad), self.assertRaisesRegex(ValueError, name):
+                load_settings({name: bad})
+
+    def test_health_reports_the_limits(self):
+        h = self.with_env(MAX_UPLOAD_MB="3", MAX_PAGES="7", TOP_K="2").get("/api/health").json()
+        self.assertEqual((h["max_upload_mb"], h["max_pages"], h["top_k"]), (3, 7, 2))
+
+    def test_the_upload_limit_is_enforced_with_a_413(self):
+        self.with_env(MAX_UPLOAD_MB="1")
+        r = self.upload(b"x" * (1024 * 1024 + 1), "big.txt")
+        self.assertEqual(r.status_code, 413)
+        self.assertEqual(r.json()["detail"], "Files must be 1 MB or smaller.")
+        self.assertEqual(self.upload(b"Net income: 3,260", "small.txt").status_code, 201)
+
+    def test_the_page_limit_applies_to_uploads(self):
+        self.with_env(MAX_PAGES="2")
+        r = self.upload()
+        self.assertEqual(r.status_code, 400)
+        self.assertIn("The PDF has 3 pages; the limit is 2.", r.json()["detail"])
+
+    def test_top_k_sets_how_many_passages_are_retrieved(self):
+        self.with_env(TOP_K="2")
+        self.upload()
+        r = self.client.post("/api/ask", json={"question": "What was net income?"}).json()
+        self.assertEqual(len(r["passages"]), 2)
+
+
+class MedianLatencyTests(AppTestCase):
+    def test_median_latency_is_the_true_median(self):
+        """Known issue 12: an even count gave the upper middle value."""
+        self.client_with()
+        store = self.client.app.state.store
+        result = {"status": "not_found", "citations": []}
+        for ms in (10, 20, 30, 41):
+            store.log_question("q?", result, ms)
+        self.assertEqual(store.usage_report()["median_latency_ms"], 25)
+        store.log_question("q?", result, 50)
+        self.assertEqual(store.usage_report()["median_latency_ms"], 30)
+
+
 # Audit #14 (6 Dec): the FDIC Statement of Income. The day "31" is in the page header, not in the quoted row.
 DIF_PAGE = ("Federal Deposit Insurance Corporation\nDeposit Insurance Fund Statement of Income and Fund Balance\n"
             "For the Years Ended December 31\n(Dollars in Thousands)\nREVENUE\n"
