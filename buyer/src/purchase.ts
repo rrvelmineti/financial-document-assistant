@@ -104,19 +104,27 @@ export function allowedTokens(tokens: string[], env: NodeJS.ProcessEnv): string[
   return list.length ? tokens.filter((t) => list.includes(t)) : tokens;
 }
 
+/**
+ * The token addresses to consider, shared by every buyer (demo, /try, mcp-ask, a2a-ask): AGENT_TOKEN_ADDRESS alone
+ * when it is set, otherwise a registry search by name (AGENT_QUERY) narrowed by TRUSTED_SELLERS.
+ */
+export async function sellerTokens(
+  env: NodeJS.ProcessEnv,
+  deps: { searchAgents: typeof searchAgents; tokenAddressOf: typeof tokenAddressOf } = { searchAgents, tokenAddressOf },
+): Promise<{ given: boolean; query: string; found: number; tokens: string[] }> {
+  const given = env.AGENT_TOKEN_ADDRESS?.trim();
+  const query = env.AGENT_QUERY || "verifiedanswers";
+  if (given) return { given: true, query, found: 1, tokens: [given] };
+  const agents = await deps.searchAgents(query);
+  const found: string[] = [];
+  for (const a of agents) found.push(await deps.tokenAddressOf(a));
+  return { given: false, query, found: found.length, tokens: allowedTokens(found, env) };
+}
+
 /** Candidate sellers from the registry alone: nothing is fetched from the seller yet. */
 export async function discover(env: NodeJS.ProcessEnv, emit: Emit): Promise<{ given: boolean; candidates: Candidate[] }> {
-  const given = env.AGENT_TOKEN_ADDRESS?.trim();
-  const tokens: string[] = [];
-  if (given) tokens.push(given);
-  else {
-    const query = env.AGENT_QUERY || "verifiedanswers";
-    const agents = await searchAgents(query);
-    const found: string[] = [];
-    for (const a of agents) found.push(await tokenAddressOf(a));
-    tokens.push(...allowedTokens(found, env));
-    emit({ type: "search", query, matches: tokens.length });
-  }
+  const { given, query, tokens } = await sellerTokens(env);
+  if (!given) emit({ type: "search", query, matches: tokens.length });
   const candidates: Candidate[] = [];
   for (const tokenAddress of tokens) {
     const agent = await lookupAgent(tokenAddress);

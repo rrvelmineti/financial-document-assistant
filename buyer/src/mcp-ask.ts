@@ -16,7 +16,8 @@ import { fetchOwnRecord, ownRecordVerdict } from "./audit.js";
 import { citationLines, verificationLine } from "./format.js";
 import { payingMcp, toolBody } from "./mcp-pay.js";
 import { knownSellers, type Limits, type Offer, offerPrice } from "./pay.js";
-import { assertRegistryOn, lookupAgent, type RegisteredSeller, searchAgents, TESTNET_CAIP2, tokenAddressOf, verifyAgent } from "./registry.js";
+import { assertRegistryOn, lookupAgent, type RegisteredSeller, TESTNET_CAIP2, verifyAgent } from "./registry.js";
+import { sellerTokens } from "./purchase.js";
 import { sellerProofChecker } from "./seller-identity.js";
 import { balanceReader, buyerAccount, amountOf } from "./wallet.js";
 import { servicesToWake, wakeServices, warmupTimeoutMs } from "./warmup.js";
@@ -41,14 +42,10 @@ const plan: Array<{ question: string; expect: "charged" | "free" | null }> = dem
   : [{ question: question || VERIFIED_QUESTION, expect: null }];
 
 async function findSeller(): Promise<RegisteredSeller> {
-  const given = process.env.AGENT_TOKEN_ADDRESS?.trim();
-  const tokens: string[] = [];
-  if (given) tokens.push(given);
-  else {
-    const query = process.env.AGENT_QUERY || "verifiedanswers";
-    const agents = await searchAgents(query);
-    console.log(`   search_agents("${query}") on testnet: ${agents.length} active match(es)`);
-    for (const a of agents) tokens.push(await tokenAddressOf(a));
+  const { given, query, found, tokens } = await sellerTokens(process.env);
+  if (!given) {
+    const kept = process.env.TRUSTED_SELLERS?.trim() ? `, ${tokens.length} on TRUSTED_SELLERS` : "";
+    console.log(`   search_agents("${query}") on testnet: ${found} active match(es)${kept}`);
   }
   const warmupMs = warmupTimeoutMs();
   for (const tokenAddress of tokens) {

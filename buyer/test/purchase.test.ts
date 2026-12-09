@@ -95,3 +95,30 @@ describe("seller allowlist (TRUSTED_SELLERS)", () => {
     expect(allowedTokens(found, { TRUSTED_SELLERS: "nobody" })).toEqual([]);
   });
 });
+
+describe("sellerTokens (shared by demo, /try, mcp-ask and a2a-ask)", () => {
+  const deps = {
+    searchAgents: async () => [{ id: "impostor" }, { id: "ours" }] as never[],
+    tokenAddressOf: async (a: { id: string }) => (a.id === "ours" ? "ours-1843" : "impostor-1999"),
+  };
+  it("applies TRUSTED_SELLERS to a name search", async () => {
+    const { sellerTokens } = await import("../src/purchase.js");
+    const out = await sellerTokens({ TRUSTED_SELLERS: "ours-1843" }, deps as never);
+    expect(out).toMatchObject({ given: false, query: "verifiedanswers", found: 2, tokens: ["ours-1843"] });
+  });
+  it("uses AGENT_TOKEN_ADDRESS alone when it is set, without searching", async () => {
+    const { sellerTokens } = await import("../src/purchase.js");
+    const out = await sellerTokens({ AGENT_TOKEN_ADDRESS: " pinned " }, { ...deps, searchAgents: async () => { throw new Error("searched"); } } as never);
+    expect(out).toMatchObject({ given: true, tokens: ["pinned"] });
+  });
+});
+
+describe("MCP and A2A buyers use the shared seller selection", () => {
+  it("neither CLI keeps its own unfiltered name search", () => {
+    for (const f of ["mcp-ask.ts", "a2a-ask.ts"]) {
+      const src = readFileSync(resolve(__dirname, "../src", f), "utf8");
+      expect(src, f).toContain("sellerTokens(");
+      expect(src, f).not.toMatch(/tokens\.push\(await tokenAddressOf/);
+    }
+  });
+});
