@@ -22,6 +22,7 @@ import { Router, type Request, type Response } from "express";
 import type { AuditStore, StoredAudit } from "./audit.js";
 import type { Config } from "./config.js";
 import { esc, formatAmount, officialSourceUrl } from "./dashboard.js";
+import { NAV_CSS, siteNav } from "./layout.js";
 
 export const TRY_QUESTION_MAX = 200;
 const TRY_QUESTION_MIN = 3;
@@ -498,10 +499,11 @@ li.bad { color: var(--bad); }
 .answer blockquote { margin: 6px 0; padding-left: 10px; border-left: 3px solid var(--line); color: var(--muted); }
 .big { font-size: 1.1rem; font-weight: 600; }
 footer { margin: 24px 0 8px; font-size: .85em; }
-</style>
+${NAV_CSS}</style>
 </head>
 <body>
 <main>
+${siteNav(u, "try")}
 <h1>Try VerifiedAnswers</h1>
 <p class="muted">Watch a real paid purchase on Concordium testnet. A demo buyer agent on this server finds the seller in the
 Concordium Agent Registry, checks its Agent Card and badge, and pays ${esc(price)} over x402 for the answer, but only if every

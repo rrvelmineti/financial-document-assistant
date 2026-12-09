@@ -31,6 +31,7 @@ import { auditBase, callEngine, type Draft, emptyResult, faultFields, parseAsk, 
 import { type EngineResult, guardFaultInjection } from "./billing.js";
 import type { Config } from "./config.js";
 import { badgeChecker, DASHBOARD_RECORDS, renderDashboard } from "./dashboard.js";
+import { renderHome } from "./home.js";
 import { A2A_PATH, a2aRouter } from "./a2a.js";
 import { linkChecker } from "./evm-link.js";
 import { MCP_PATH, MCP_TOOL, mcpRouter } from "./mcp.js";
@@ -155,7 +156,13 @@ export function createApp({ config, facilitator, audit: store, engineFetch = fet
     res.json({ ok: true, network: config.network, price, pay_to: config.sellerAddress, audit_write_failures: audit.writeStats.failures });
   });
 
-  app.get("/", (_req, res) => {
+  app.get("/", (req, res) => {
+    // Browsers get a landing page; agents and scripts (anything not preferring text/html) get the JSON index.
+    if (req.accepts(["application/json", "text/html"]) === "text/html") {
+      res.setHeader("Content-Security-Policy", "default-src 'none'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'");
+      res.type("html").send(renderHome(config, { mcpPath: MCP_PATH, a2aPath: A2A_PATH, mcpTool: MCP_TOOL }));
+      return;
+    }
     res.json({
       name: "VerifiedAnswers",
       description: routes["POST /ask"].description,

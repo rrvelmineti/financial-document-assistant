@@ -325,6 +325,38 @@ describe("dashboard", () => {
   });
 });
 
+describe("landing page and shared navigation", () => {
+  const BROWSER = "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8";
+  it("a browser at / gets an HTML landing page that leads to Try it and the dashboard", async () => {
+    const res = await fetch(`${base}/`, { headers: { accept: BROWSER } });
+    expect(res.headers.get("content-type")).toContain("text/html");
+    expect(res.headers.get("content-security-policy")).toContain("default-src 'none'");
+    const html = await res.text();
+    for (const href of ["/try", "/dashboard", "/prove", "/.well-known/agent-card.json", "/audit/head"]) expect(html, href).toContain(`href="http://gateway.test${href}"`);
+    expect(html).toContain("0.05 CCD");
+    expect(html).toContain("http://gateway.test/mcp");
+    expect(html).toContain("http://gateway.test/a2a");
+  });
+
+  it("every other client at / still gets the same JSON service index", async () => {
+    for (const accept of [undefined, "*/*", "application/json"]) {
+      const res = await fetch(`${base}/`, accept ? { headers: { accept } } : {});
+      expect(res.headers.get("content-type"), String(accept)).toContain("application/json");
+      expect(await res.json()).toMatchObject({ name: "VerifiedAnswers", paid_endpoint: "http://gateway.test/ask", try_it: "http://gateway.test/try" });
+    }
+  });
+
+  it("/, /try, /dashboard and /prove share one navigation bar", async () => {
+    for (const path of ["/", "/try", "/dashboard"]) { // /prove: prove.test.ts
+      const html = await (await fetch(`${base}${path}`, { headers: { accept: BROWSER } })).text();
+      const nav = /<nav class="site"[\s\S]*?<\/nav>/.exec(html)?.[0] ?? "";
+      expect(nav, path).not.toBe("");
+      for (const label of ["Home", "Try it", "Dashboard", "Prove", "Agent Card"]) expect(nav, `${path} ${label}`).toContain(`>${label}</a>`);
+      expect(nav, path).toContain('aria-current="page"');
+    }
+  });
+});
+
 describe("dashboard parts", () => {
   it("formats microCCD as CCD, and the 6-decimal stablecoins the same way", () => {
     expect(formatAmount("50000", "CCD")).toBe("0.05 CCD");

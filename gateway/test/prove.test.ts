@@ -72,6 +72,13 @@ describe("GET /prove", () => {
     expect((await fetch(`${base}/prove?facts=rich`)).status).toBe(400);
   });
 
+  it("carries the shared navigation bar, with Prove as the current page", async () => {
+    const html = await (await fetch(`${base}/prove`)).text();
+    const nav = /<nav class="site"[\s\S]*?<\/nav>/.exec(html)?.[0] ?? "";
+    for (const label of ["Home", "Try it", "Dashboard", "Prove", "Agent Card"]) expect(nav, label).toContain(`>${label}</a>`);
+    expect(nav).toContain('aria-current="page">Prove</a>');
+  });
+
   it("waits up to 5 seconds for the wallet and offers Retry detection", async () => {
     const html = await (await fetch(`${base}/prove`)).text();
     expect(html).toContain('<button type="button" id="redetect" class="alt" hidden>Retry detection</button>');

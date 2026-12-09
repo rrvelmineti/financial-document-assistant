@@ -12,6 +12,7 @@ import type { AuditRecord, SettlementStatus } from "./audit.js";
 import type { AuditView } from "./privacy.js";
 import type { Registry } from "./config.js";
 import type { LinkStatus } from "./evm-link.js";
+import { NAV_CSS, siteNav } from "./layout.js";
 
 export const DASHBOARD_RECORDS = 20;
 export const DEFAULT_BADGE_CHECK_BASE = "https://agent-registry-mcp.concordium.com";
@@ -279,11 +280,12 @@ footer { margin: 24px 0 8px; font-size: .85em; }
 .ev .cites { margin: 0; padding-left: 18px; }
 .ev .cites li { margin: 2px 0; }
 .ev .vline { margin: 4px 0 0; font-size: .9em; }
-</style>
+${NAV_CSS}</style>
 </head>
 <body>
 <main>
-<h1>VerifiedAnswers</h1>
+${siteNav(d.publicUrl, "dashboard")}
+<h1>Dashboard</h1>
 <p class="muted">Verified answers about public US financial reports, sold over x402 on Concordium ${esc(net)}. Buyers pay only when every quote and figure checks out.</p>
 <p><a class="try" href="${esc(`${d.publicUrl}/try`)}"><strong>Try it:</strong> watch a real paid purchase, no terminal needed →</a></p>
 

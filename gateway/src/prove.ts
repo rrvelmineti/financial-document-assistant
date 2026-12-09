@@ -18,6 +18,7 @@ import express, { Router } from "express";
 import { AccountAddress } from "@concordium/web-sdk";
 import type { Config } from "./config.js";
 import { esc } from "./dashboard.js";
+import { NAV_CSS, siteNav } from "./layout.js";
 import {
   BUYER_PROOF_TYPE, buyerBinding, buyerChallenge, DEFAULT_SANCTIONED, type Fact, ID_EXPIRY_DAYS, IDENTITY_FACTS, identityStatements, isoDay, parseFacts,
   proofValidTo, type Role, SELLER_PROOF_PATH, SELLER_PROOF_TYPE, sellerBinding, sellerChallenge, TESTNET_GENESIS_HASH, TESTNET_ISSUERS,
@@ -199,10 +200,11 @@ ol#checks li::before { content: attr(data-mark); position: absolute; left: 4px; 
 li.ok::before { color: var(--ok); } li.bad::before { color: var(--bad); }
 textarea { width: 100%; min-height: 120px; font: 12px ui-monospace, Menlo, Consolas, monospace; background: var(--card); color: var(--fg); border: 1px solid var(--line); border-radius: 8px; }
 [hidden] { display: none !important; }
-</style>
+${NAV_CSS}</style>
 </head>
 <body>
 <main id="app" data-network="${esc(config.network)}" data-genesis="${esc(TESTNET_GENESIS_HASH)}" data-seller="${esc(config.sellerAddress)}" data-origin="${esc(origin)}" data-facts="${esc(config.proofFacts.join(","))}">
+${siteNav(config.publicUrl, "prove")}
 <h1>Make a zero-knowledge identity proof</h1>
 <p class="muted">Your Concordium Wallet for Web proves facts about the identity behind one of your testnet accounts, without revealing them:
 <b>18 or over</b>${both ? ` and <b>ID document valid until at least ${esc(until)}</b>` : ""}${sanctions ? ` and <b>neither a national nor a resident of ${esc(sanctions.join(", "))}</b>` : ""}.
@@ -233,7 +235,7 @@ verifier, and offered for download. Nothing is stored on this server.</p>
 <p class="muted" style="font-size:.85em">Statements: <span class="mono">dob</span> before ${esc(isoDay(identityStatements(["adult"], today)[0].statement[0].upper!))}${both ? `,
 <span class="mono">idDocExpiresAt</span> on or after ${esc(until)}` : ""}${sanctions ? `; <span class="mono">nationality</span> and
 <span class="mono">countryOfResidence</span> not in {${esc(sanctions.join(", "))}}` : ""}; issuers: testnet identity providers ${esc(TESTNET_ISSUERS.join(", "))}.
-Challenge = sha256 of the binding string (x402 issue #4182). <a href="/">Gateway</a> · <a href="/try">Try it</a></p>
+Challenge = sha256 of the binding string (x402 issue #4182). <a href="/">Home</a> · <a href="/try">Try it</a> · <a href="/dashboard">Dashboard</a></p>
 </main>
 <script src="/prove/helpers.js"></script>
 <script src="/prove.js" defer></script>
