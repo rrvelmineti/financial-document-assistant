@@ -199,6 +199,24 @@ describe("MCP tool ask_verified", () => {
     expect(rows[0].record.payment.error).toContain("preflight_nonce_mismatch");
   });
 
+  it("does not settle or deliver a verified answer while the audit log is unavailable", async () => {
+    const head = audit.head;
+    const before = (await audit.head())?.seq ?? 0;
+    audit.head = () => Promise.reject(new Error("db down"));
+    try {
+      const r = await mcp.callTool("ask_verified", { question: "verified: but no log" });
+      expect(r.isError).toBe(true);
+      expect(JSON.stringify(r)).not.toContain("$2,968 million");
+      expect(body(r).charge).toEqual({ amount: "0", asset: "CCD" });
+      expect(facilitator.settled).toHaveLength(0);
+      const rows = await audit.list(before, 10);
+      expect(rows).toHaveLength(1);
+      expect(rows[0].record.payment).toMatchObject({ settlement_status: "settle_failed", transaction: null, error: "audit_unavailable" });
+    } finally {
+      audit.head = head;
+    }
+  });
+
   it("rejects a bad question before any payment is taken", async () => {
     const r = await mcp.callTool("ask_verified", { question: "x" }).catch((e) => e);
     expect(r.isError ?? true).toBe(true);

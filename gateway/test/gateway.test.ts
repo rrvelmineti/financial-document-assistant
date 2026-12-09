@@ -609,6 +609,9 @@ describe("audit writes", () => {
       expect(await r.text()).not.toContain("3.3 billion");
       expect(fac.verified).toHaveLength(1);
       expect(fac.settled).toHaveLength(0);
+      // Recorded at once as settle_failed (not left to the pending timer as "unknown").
+      const last = (await broken.latest(1))[0];
+      expect(last?.record.payment).toMatchObject({ settlement_status: "settle_failed", transaction: null, error: "audit_unavailable" });
       const health = await (await fetch(`${url}/health`)).json();
       expect(health).toHaveProperty("audit_write_failures");
     } finally {

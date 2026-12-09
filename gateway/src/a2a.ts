@@ -265,6 +265,14 @@ export function a2aRouter({ config, facilitator, audit, engineFetch, gate, now =
 
     let settle: Partial<SettleResponse>;
     try {
+      // Charge only for an answer we can log: if the audit store does not answer now, do not settle; the answer is
+      // withheld as for any failed settlement, as on POST /ask.
+      try {
+        await audit.head();
+      } catch (e) {
+        console.error("[audit] store unavailable before settlement, not charging:", e);
+        throw new Error("audit_unavailable");
+      }
       settle = await resourceServer.settlePayment(payload, requirements, declared, context);
     } catch (error) {
       settle = { success: false, errorReason: error instanceof Error ? error.message : String(error), network: requirements.network, transaction: "" };

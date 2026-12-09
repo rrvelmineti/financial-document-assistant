@@ -108,11 +108,14 @@ export function createApp({ config, facilitator, audit: store, engineFetch = fet
       const headers = (ctx.transportContext as { responseHeaders?: Record<string, string> } | undefined)?.responseHeaders;
       if (headers?.[BILLABLE_HEADER] === "true") {
         // Charge only for an answer we can log: if the audit store does not answer now, do not settle. The buyer
-        // is not charged and x402 withholds the answer; the record of that is attempted as settle_failed.
+        // is not charged and x402 withholds the answer. x402 does not call onSettleFailure for an abort, so the record
+        // is written here as settle_failed (the append is retried, and counted on /health if it still fails).
         try {
           await audit.head();
         } catch (e) {
           console.error("[audit] store unavailable before settlement, not charging:", e);
+          const id = auditIdOf(ctx);
+          if (id) await finalize(id, "settle_failed", undefined, "audit_unavailable");
           return { abort: true, reason: "audit_unavailable", message: "The audit log is unavailable, so this answer is not charged or delivered." };
         }
         return;

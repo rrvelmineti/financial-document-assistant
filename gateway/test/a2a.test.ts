@@ -218,6 +218,22 @@ describe("pay on verify", () => {
     expect((await lastRecord()).record.payment).toMatchObject({ settlement_status: "settle_failed", error: "preflight_nonce_mismatch" });
   });
 
+  it("audit log unavailable: failed, payment-failed SETTLEMENT_FAILED, nothing settled, no answer; audit settle_failed audit_unavailable", async () => {
+    const head = audit.head;
+    audit.head = () => Promise.reject(new Error("db down"));
+    try {
+      const task = await ask("verified: net income?");
+      const done = (await submit(task, await sign(required(task), buyerProof()))).result;
+      expect(done.status.state).toBe("failed");
+      expect(done.status.message.metadata).toMatchObject({ [X402.status]: "payment-failed", [X402.error]: "SETTLEMENT_FAILED" });
+      expect(done.artifacts).toBeUndefined();
+      expect(facilitator.settled).toHaveLength(0);
+      expect((await lastRecord()).record.payment).toMatchObject({ settlement_status: "settle_failed", transaction: null, error: "audit_unavailable" });
+    } finally {
+      audit.head = head;
+    }
+  });
+
   it("engine down: not charged, nothing settled; audit not_attempted", async () => {
     const task = await ask("boom question");
     const done = (await submit(task, await sign(required(task), buyerProof()))).result;

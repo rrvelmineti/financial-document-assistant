@@ -92,7 +92,7 @@ export function mcpRouter({ config, facilitator, audit, engineFetch, gate }: Mcp
   async function askVerified(args: Record<string, unknown>, extra: unknown): Promise<ToolResult> {
     const paid = await paidWrapper();
     // What the paid handler learned, for the audit record written once the settlement outcome is known.
-    const call: { draft?: Draft; receiptSha256?: string } = {};
+    const call: { draft?: Draft; receiptSha256?: string; auditDown?: boolean } = {};
 
     const handler = async (input: Record<string, unknown>, ctx: { meta?: Record<string, unknown> }): Promise<ToolResult> => {
       const parsed = parseAsk(input);
@@ -127,6 +127,23 @@ export function mcpRouter({ config, facilitator, audit, engineFetch, gate }: Mcp
       call.draft = { ...base, result: resultFields(result), payment };
       call.receiptSha256 = receipt.sha256;
       const body = publicBody(config, id, result, receipt.token);
+      if (body.billable) {
+        // Charge only for an answer we can log: if the audit store does not answer now, the wrapper must not settle,
+        // so the answer is withheld and returned as a free error, as on POST /ask.
+        try {
+          await audit.head();
+        } catch (e) {
+          console.error("[audit] store unavailable before settlement, not charging:", e);
+          call.auditDown = true;
+          return asJson(
+            {
+              error: "The audit log is unavailable, so this answer is not charged or delivered.", audit_id: id, receipt_token: receipt.token,
+              charge: { amount: "0", asset: config.priceAsset },
+            },
+            true,
+          );
+        }
+      }
       // Pay on verify: only a billable answer lets the wrapper settle.
       return asJson(body, !body.billable);
     };
@@ -138,7 +155,10 @@ export function mcpRouter({ config, facilitator, audit, engineFetch, gate }: Mcp
       const receipt = result._meta?.[MCP_PAYMENT_RESPONSE_META_KEY] as Partial<SettleResponse> | undefined;
       let status: SettlementStatus = "not_charged";
       let error: string | null = null;
-      if (draft.result.billable) {
+      if (call.auditDown) {
+        status = "settle_failed";
+        error = "audit_unavailable";
+      } else if (draft.result.billable) {
         if (receipt?.success && receipt.transaction) status = "settled";
         else {
           status = "settle_failed";
