@@ -379,6 +379,37 @@ describe("dashboard parts", () => {
     expect(html).toContain("No requests yet.");
   });
 
+  const viewOf = (seq: number, result: Record<string, unknown>, extra: Record<string, unknown> = {}) => ({
+    seq, id: `id-${seq}`, prev_hash: "p".repeat(64), record_hash: "r".repeat(64), record_json: "{}", visibility: "demo",
+    public: { finished_at: "2026-12-09T02:30:00Z", verdict: result.status, billable: result.status === "answered", settlement_status: result.status === "answered" ? "settled" : "not_charged", transaction: result.status === "answered" ? "ab".repeat(32) : null, ...extra },
+    record: { request: { question: `Question ${seq}?`, transport: "http" }, result, payment: { amount: "50000", asset: "CCD" } },
+  });
+  const page = (records: unknown[]) => renderDashboard({ publicUrl: "https://g.test", network: NETWORK, agentId: "1", tokenAddress: "Tok", sellerAddress: SELLER, price: { amount: "50000", asset: "CCD" }, badge: { state: "valid", issues: [], checkUrl: null, checkedAt: "2026-12-09T00:00:00Z" } as never, records: records as never, head: null });
+  const answered = { status: "answered", answer: "The deficit was $1.8 trillion.", citations: [{ title: "Treasury", page: 9, quote: "• The budget deficit decreased to $1.8 trillion", source_url: SOURCE }], verification: { verifier_version: "quote-and-figure/4", citations_checked: 1, citations_verified: 1, figures_checked: 1, figures_verified: 1 } };
+  const notFound = { status: "not_found", citations: [], verification: { verifier_version: "quote-and-figure/4", citations_checked: 0, citations_verified: 0, figures_checked: 0, figures_verified: 0 } };
+
+  it("on phones, every cell's content sits in one value column (one wrapper per cell)", () => {
+    const html = page([viewOf(2, answered), viewOf(1, notFound)]);
+    const cells = [...html.matchAll(/<td data-label="[^"]+"[^>]*>/g)];
+    expect(cells.length).toBe(16);
+    for (const m of cells) expect(html.slice(m.index! + m[0].length, m.index! + m[0].length + 15), m[0]).toBe('<div class="v">');
+  });
+
+  it("shows quotes without a leading bullet, and no '0 of 0' line for an answer with no citations", () => {
+    const html = page([viewOf(2, answered), viewOf(1, notFound)]);
+    expect(html).toContain("<q>The budget deficit decreased to $1.8 trillion</q>");
+    expect(html).toContain("1 of 1 citation verified");
+    expect(html).not.toContain("0 of 0 citations");
+  });
+
+  it("shows endpoints as short paths (full URL on hover) and keeps the cross-chain detail in a Technical details block", () => {
+    const html = page([]);
+    expect(html).toContain('<span class="mono" title="https://g.test/ask">POST /ask</span>');
+    expect(html).toContain('<span class="mono" title="https://g.test/mcp">/mcp</span>');
+    expect(html).toContain('<span class="mono" title="https://g.test/a2a">/a2a</span>');
+    expect(html).toMatch(/<details class="tech"><summary>Technical details<\/summary>/);
+  });
+
   it("links only to official https sources", () => {
     expect(officialSourceUrl(SOURCE)).toBe(SOURCE);
     expect(officialSourceUrl("https://www.sec.gov/files/sec-2025-agency-financial-report.pdf#page=3")).toContain("sec.gov");

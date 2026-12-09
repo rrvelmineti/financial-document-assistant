@@ -206,14 +206,14 @@ export function renderDashboard(d: DashboardData): string {
         : `<span class="muted">private</span>`;
       const hash = (h: string) => `<span class="mono" title="${esc(h)}">${esc(h.slice(0, 12))}…</span>`;
       return `<tr>
-<td data-label="Seq"><a class="mono" href="${esc(`${d.publicUrl}/audit/${row.id}`)}">#${row.seq}</a></td>
-<td data-label="Time" class="t">${esc(utc(pub.finished_at))}</td>
-<td data-label="Question" class="q">${question}</td>
-<td data-label="Verdict">${esc(verdictLabel({ status: pub.verdict, billable: pub.billable }))}${record?.request.transport === "mcp" ? `<br><span class="muted">via MCP</span>` : record?.request.transport === "a2a" ? `<br><span class="muted">via A2A</span>` : ""}${pub.fault_injection ? `<br><span class="pill warn" title="A figure was altered on purpose before verification, to show the verifier withholding it. Never charged.">fault-injection demo</span>` : ""}${pub.buyer_proof === "verified" ? `<br><span class="pill" title="The payer's zero-knowledge identity proof was checked with Concordium's testnet verifier before the payment was verified. Nothing about the payer is stored.">buyer proof ✓</span>` : ""}</td>
-<td data-label="Charge"><span class="pill ${charge.charged ? "paid" : "free"}">${esc(charge.text)}</span></td>
-<td data-label="CCDExplorer">${txCell}</td>
-<td data-label="Record hash">${hash(row.record_hash)}</td>
-<td data-label="Previous hash">${hash(row.prev_hash)}</td>
+<td data-label="Seq"><div class="v"><a class="mono" href="${esc(`${d.publicUrl}/audit/${row.id}`)}">#${row.seq}</a></div></td>
+<td data-label="Time" class="t"><div class="v">${esc(utc(pub.finished_at))}</div></td>
+<td data-label="Question" class="q"><div class="v">${question}</div></td>
+<td data-label="Verdict"><div class="v">${esc(verdictLabel({ status: pub.verdict, billable: pub.billable }))}${record?.request.transport === "mcp" ? `<br><span class="muted">via MCP</span>` : record?.request.transport === "a2a" ? `<br><span class="muted">via A2A</span>` : ""}${pub.fault_injection ? `<br><span class="pill warn" title="A figure was altered on purpose before verification, to show the verifier withholding it. Never charged.">fault-injection demo</span>` : ""}${pub.buyer_proof === "verified" ? `<br><span class="pill" title="The payer's zero-knowledge identity proof was checked with Concordium's testnet verifier before the payment was verified. Nothing about the payer is stored.">buyer proof ✓</span>` : ""}</div></td>
+<td data-label="Charge"><div class="v"><span class="pill ${charge.charged ? "paid" : "free"}">${esc(charge.text)}</span></div></td>
+<td data-label="CCDExplorer"><div class="v">${txCell}</div></td>
+<td data-label="Record hash"><div class="v">${hash(row.record_hash)}</div></td>
+<td data-label="Previous hash"><div class="v">${hash(row.prev_hash)}</div></td>
 </tr>`;
     })
     .join("\n");
@@ -224,10 +224,10 @@ export function renderDashboard(d: DashboardData): string {
       .map((c) => {
         const url = officialSourceUrl(c.source_url);
         const where = `${String(c.title ?? c.filename ?? "document")}, p. ${String(c.page)}`;
-        return `<li><q>${esc(c.quote)}</q> <span class="muted">— ${esc(where)}</span>${url ? ` · ${link(url, `official source, p. ${String(c.page)}`)}` : ""}</li>`;
+        return `<li><q>${esc(String(c.quote).replace(/^[\s•·▪◦‣*-]+/, ""))}</q> <span class="muted">— ${esc(where)}</span>${url ? ` · ${link(url, `official source, p. ${String(c.page)}`)}` : ""}</li>`;
       })
       .join("");
-    const line = verificationLine(r);
+    const line = (r.verification?.citations_checked ?? 0) > 0 ? verificationLine(r) : null;
     if (!cites && !line) return "";
     const answer = r.status === "answered" && r.answer ? `<p class="ans">${esc(r.answer)}</p>` : "";
     return `<div class="ev">${answer}${cites ? `<ul class="cites">${cites}</ul>` : ""}${line ? `<p class="vline muted">${esc(line)}</p>` : ""}</div>`;
@@ -273,6 +273,7 @@ td .mono, td.t { white-space: nowrap; word-break: normal; }
   td::before { content: attr(data-label); color: var(--muted); font-size: .85em; }
   td > * { justify-self: start; }
   td.q { min-width: 0; font-weight: 600; }
+  td.q .ev, td.q .muted { font-weight: 400; }
 }
 footer { margin: 24px 0 8px; font-size: .85em; }
 .ev { margin-top: 6px; font-size: .9em; }
@@ -280,6 +281,11 @@ footer { margin: 24px 0 8px; font-size: .85em; }
 .ev .cites { margin: 0; padding-left: 18px; }
 .ev .cites li { margin: 2px 0; }
 .ev .vline { margin: 4px 0 0; font-size: .9em; }
+details.tech { margin: 16px 0 0; background: var(--card); border: 1px solid var(--line); border-radius: 8px; padding: 10px 14px; }
+details.tech summary { cursor: pointer; font-weight: 600; }
+details.tech dl { margin: 10px 0 0; display: grid; grid-template-columns: max-content 1fr; gap: 6px 12px; }
+details.tech dt { color: var(--muted); } details.tech dd { margin: 0; min-width: 0; overflow-wrap: anywhere; }
+@media (max-width: 760px) { details.tech dl { grid-template-columns: 1fr; } }
 ${NAV_CSS}</style>
 </head>
 <body>
@@ -298,7 +304,6 @@ ${siteNav(d.publicUrl, "dashboard")}
 <dt>Badge</dt><dd>${badge} ${d.badge.checkUrl ? `<br>${link(d.badge.checkUrl, "public badge check")}` : ""}${issues}</dd>
 <dt>Explorer</dt><dd>${link(walletLink, "agent wallet on CCDExplorer")}${registryLink ? `<br>${link(registryLink, `registry contract ${d.registry!.index},${d.registry!.subindex} on CCDExplorer`)}` : ""}</dd>
 <dt>Card</dt><dd>${link(`${d.publicUrl}/.well-known/agent-card.json`, "agent-card.json")}</dd>
-${linkRow(d, explorer)}
 </dl>
 </section>
 <section class="card" aria-label="Price">
@@ -307,9 +312,9 @@ ${linkRow(d, explorer)}
 <dt>Verified answer</dt><dd><strong>${esc(formatAmount(d.price.amount, d.price.asset))}</strong></dd>
 <dt>Withheld, not found</dt><dd>Free</dd>
 <dt>Pay to</dt><dd class="mono">${esc(d.sellerAddress)}</dd>
-<dt>Endpoint</dt><dd class="mono">POST ${esc(`${d.publicUrl}/ask`)}</dd>
-<dt>MCP</dt><dd class="mono">${esc(`${d.publicUrl}/mcp`)} <span class="muted">tool ask_verified</span></dd>
-<dt>A2A</dt><dd class="mono">${esc(`${d.publicUrl}/a2a`)} <span class="muted">JSON-RPC 0.3, a2a-x402 v0.2</span></dd>
+<dt>HTTP</dt><dd><span class="mono" title="${esc(`${d.publicUrl}/ask`)}">POST /ask</span></dd>
+<dt>MCP</dt><dd><span class="mono" title="${esc(`${d.publicUrl}/mcp`)}">/mcp</span> <span class="muted">tool ask_verified</span></dd>
+<dt>A2A</dt><dd><span class="mono" title="${esc(`${d.publicUrl}/a2a`)}">/a2a</span> <span class="muted">JSON-RPC 0.3, a2a-x402 v0.2</span></dd>
 </dl>
 </section>
 <section class="card" aria-label="Audit log">
@@ -321,6 +326,14 @@ ${linkRow(d, explorer)}
 </dl>
 </section>
 </div>
+
+<details class="tech"><summary>Technical details</summary>
+<dl>
+${linkRow(d, explorer) || `<dt>Cross-chain link</dt><dd class="muted">none configured</dd>`}
+<dt>Hash chain</dt><dd>record_hash = sha256(prev_hash + record_json); record_json commits to the private part with a salted sha256.</dd>
+<dt>Payments</dt><dd>x402 (HTTP 402 Payment Required) with Concordium's <span class="mono">exact</span> scheme: the buyer signs a sponsored transfer; it is submitted only for a verified answer.</dd>
+</dl>
+</details>
 
 <h2>Latest ${d.records.length} audit records</h2>
 ${
