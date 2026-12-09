@@ -596,6 +596,26 @@ describe("audit writes", () => {
     expect(store.writeStats).toMatchObject({ failures: 1, last_error: "db down" });
   });
 
+  it("treats a retry that finds the record already written (the reply was lost) as a success, not a failure", async () => {
+    const { withAppendRetries } = await import("../src/audit.js");
+    const inner = new MemoryAuditStore();
+    let calls = 0;
+    const lossy = Object.assign(Object.create(inner), {
+      append: async (r: any, o: any) => {
+        calls++;
+        if (calls === 1) { await inner.append(r, o); throw new Error("connection reset after commit"); }
+        throw Object.assign(new Error('duplicate key value violates unique constraint "audit_records_id_key"'), { code: "23505" });
+      },
+    });
+    const store = withAppendRetries(lossy, { attempts: 3, delayMs: 0 });
+    const body = await (await ask("verified: for a lost reply")).json();
+    const rec = { ...(await audit.get(body.audit_id))!.record, id: "33333333-3333-4333-8333-333333333333" };
+    const stored = await store.append(rec);
+    expect(stored.id).toBe(rec.id);
+    expect(store.writeStats.failures).toBe(0);
+    expect((await inner.list(0, 10)).filter((r) => r.id === rec.id)).toHaveLength(1);
+  });
+
   it("does not settle a verified answer when the audit store is unavailable", async () => {
     const broken = new MemoryAuditStore();
     broken.head = () => Promise.reject(new Error("db down"));

@@ -167,6 +167,10 @@ export function withAppendRetries(store: AuditStore, opts: { attempts?: number; 
         return await store.append(record, appendOpts);
       } catch (e) {
         lastError = e;
+        // The write may have committed and only the reply was lost: a retry would then hit the unique id. A record
+        // already stored under this id is that write, so it is a success, not a failure.
+        const existing = await store.get(record.id).catch(() => null);
+        if (existing) return existing;
         if (i < attempts - 1) await new Promise((r) => setTimeout(r, delayMs * (i + 1)));
       }
     }

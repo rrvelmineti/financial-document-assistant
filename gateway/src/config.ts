@@ -58,9 +58,10 @@ export interface Config {
   /** DEMO_FAULT_INJECTION=1: buyers may ask for the labelled fault-injection demo. Off by default. */
   demoFaultInjection: boolean;
   /**
-   * Periodic on-chain anchoring of the audit head (production only): null = off, the default. Today the owner
-   * anchors at checkpoints with `npm run audit:anchor`; see anchor.ts. Never the seller key: that key controls the
-   * registry entry and stays off this internet-facing server.
+   * Periodic on-chain anchoring of the audit head by a dedicated anchoring account (AUDIT_ANCHOR_INTERVAL_MINUTES with
+   * ANCHOR_ADDRESS and ANCHOR_PRIVATE_KEY): null = off when unset. The live gateway runs it; the owner also anchors
+   * checkpoints with `npm run audit:anchor`; see anchor.ts. Never the seller key: that key controls the registry entry
+   * and stays off this internet-facing server.
    */
   anchor: { intervalMinutes: number; address: string; privateKey: string } | null;
   /** PROOF_FACTS: the identity facts proofs must show (default adult; adult,id-document-valid to also require a valid ID document); /prove asks for these. */

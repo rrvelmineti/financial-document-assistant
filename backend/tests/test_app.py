@@ -1274,10 +1274,6 @@ class SpaRoutingTests(AppTestCase):
         self.assertEqual(self.client.get("/apiary").status_code, 200)        # only the api/ prefix is reserved
 
 
-if __name__ == "__main__":
-    unittest.main()
-
-
 NET_COST = passage("Statement of Net Cost\nNet cost of operations 1,833 billion\nTotal revenue 5,235 billion")
 
 
@@ -1357,3 +1353,7 @@ class FigureContextTests(unittest.TestCase):
             r = verify(answer(text, "Net Income (Loss) 15,259,556 (9,378,885)"), [DIF_ROW], "m", DIF_QUESTION,
                        page_text=dif_page)
             self.assertEqual(r["status"], "answered", f"{text}: {r.get('reason')}")
+
+
+if __name__ == "__main__":
+    unittest.main()
