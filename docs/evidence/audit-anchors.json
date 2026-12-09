@@ -34,5 +34,14 @@
     "sender": "2z8naD6nBRhyKWaXTvk1xS68EbjEUyhgFWbkDFbWWjCmUKQH2U",
     "anchored_at": "2026-12-08T04:13:09.124Z",
     "note": "after re-pin (A2A endpoint, CIS-8 link)"
+  },
+  {
+    "gateway": "https://verifiedanswers-gateway.onrender.com",
+    "seq": 98,
+    "head": "952c555a80042ed5d3137cc6450c9c1947ce3b0e8d606ce64ea70a67d75c8264",
+    "tx": "2b6a2ea747005d94057d970b546e84bbc835ccda474f47ea0b6554f369cba9d2",
+    "sender": "2z8naD6nBRhyKWaXTvk1xS68EbjEUyhgFWbkDFbWWjCmUKQH2U",
+    "anchored_at": "2026-12-09T00:58:03.119Z",
+    "note": "after re-pin"
   }
 ]
