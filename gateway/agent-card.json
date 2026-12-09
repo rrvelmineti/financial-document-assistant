@@ -54,7 +54,7 @@
         "description": "Pay on verify: the x402 payment is settled only when the answer passes the quote-and-figure verifier.",
         "required": false,
         "params": {
-          "verifier": "quote-and-figure/3",
+          "verifier": "quote-and-figure/4",
           "billable": "status == answered and no citation rejected",
           "free": [
             "unverified (withheld)",
@@ -69,7 +69,9 @@
           },
           "audit": {
             "head": "https://verifiedanswers-gateway.onrender.com/audit/head",
-            "record": "https://verifiedanswers-gateway.onrender.com/audit/{audit_id}"
+            "record": "https://verifiedanswers-gateway.onrender.com/audit/{audit_id}",
+            "anchoring": "https://verifiedanswers-gateway.onrender.com/audit/anchoring",
+            "anchorAccount": "3NeXWVBaahqeE6GWk9YLFHFhNdFA4aJYzKUQ97XnswsYsA3Ncj"
           },
           "mcp": {
             "endpoint": "https://verifiedanswers-gateway.onrender.com/mcp",
