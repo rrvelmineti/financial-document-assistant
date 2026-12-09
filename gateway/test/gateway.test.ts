@@ -357,6 +357,35 @@ describe("landing page and shared navigation", () => {
   });
 });
 
+describe("audit record page", () => {
+  const BROWSER = "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8";
+  it("a browser gets a readable page: verdict, charge, hashes, how to verify, and a link to the JSON", async () => {
+    const { audit_id } = await (await ask("verified: page view")).json();
+    const res = await fetch(`${base}/audit/${audit_id}`, { headers: { accept: BROWSER } });
+    expect(res.headers.get("content-type")).toContain("text/html");
+    expect(res.headers.get("content-security-policy")).toContain("default-src 'none'");
+    const html = await res.text();
+    const row = (await audit.get(audit_id))!;
+    expect(html).toContain(`#${row.seq}`);
+    expect(html).toContain(row.record_hash);
+    expect(html).toContain(row.prev_hash);
+    expect(html).toContain(`href="http://gateway.test/audit/${audit_id}?format=json"`);
+    expect(html).toContain("npm run audit:verify");
+    expect(html).toMatch(/<nav class="site"/);
+    // A stranger's view stays private: the question is not on the page.
+    expect(html).not.toContain("page view");
+  });
+
+  it("scripts, and ?format=json, still get the JSON record unchanged", async () => {
+    const { audit_id } = await (await ask("verified: json view")).json();
+    const plain = await (await fetch(`${base}/audit/${audit_id}`)).json();
+    expect(plain).toMatchObject({ id: audit_id, visibility: "public" });
+    const asked = await fetch(`${base}/audit/${audit_id}?format=json`, { headers: { accept: BROWSER } });
+    expect(asked.headers.get("content-type")).toContain("application/json");
+    expect(await asked.json()).toEqual(plain);
+  });
+});
+
 describe("dashboard parts", () => {
   it("formats microCCD as CCD, and the 6-decimal stablecoins the same way", () => {
     expect(formatAmount("50000", "CCD")).toBe("0.05 CCD");

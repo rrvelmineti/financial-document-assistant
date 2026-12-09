@@ -32,6 +32,7 @@ import { type EngineResult, guardFaultInjection } from "./billing.js";
 import type { Config } from "./config.js";
 import { badgeChecker, DASHBOARD_RECORDS, renderDashboard } from "./dashboard.js";
 import { renderHome } from "./home.js";
+import { renderRecordPage } from "./record-page.js";
 import { A2A_PATH, a2aRouter } from "./a2a.js";
 import { linkChecker } from "./evm-link.js";
 import { MCP_PATH, MCP_TOOL, mcpRouter } from "./mcp.js";
@@ -277,7 +278,13 @@ export function createApp({ config, facilitator, audit: store, engineFetch = fet
     const row = await audit.get(req.params.id);
     if (!row) return void res.status(404).json({ error: "No such audit record." });
     res.setHeader("Cache-Control", "no-store");
-    res.json(viewOf(row, accessOf(req)));
+    const view = viewOf(row, accessOf(req));
+    // Browsers get a readable page; scripts and ?format=json get the JSON view (the same fields, the same access).
+    if (req.query.format !== "json" && req.accepts(["application/json", "text/html"]) === "text/html") {
+      res.setHeader("Content-Security-Policy", "default-src 'none'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'");
+      return void res.type("html").send(renderRecordPage(config, view));
+    }
+    res.json(view);
   });
 
   // The "Try it" page: a server-side demo buyer pays this gateway's public POST /ask (see try.ts).

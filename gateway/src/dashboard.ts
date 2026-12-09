@@ -100,9 +100,9 @@ export function formatAmount(amount: string, asset: string): string {
 }
 
 /** 2026-12-06T22:03:58.721Z -> 2026-12-06 22:03:58 UTC */
-const utc = (iso: string) => (/^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d/.test(iso) ? `${iso.slice(0, 10)} ${iso.slice(11, 19)} UTC` : iso);
+export const utc = (iso: string) => (/^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d/.test(iso) ? `${iso.slice(0, 10)} ${iso.slice(11, 19)} UTC` : iso);
 
-const explorerBase = (network: string) => CONCORDIUM_NETWORK_TO_EXPLORER.get(network as never) ?? null;
+export const explorerBase = (network: string) => CONCORDIUM_NETWORK_TO_EXPLORER.get(network as never) ?? null;
 
 export function verdictLabel(r: { status: string; billable: boolean }): string {
   switch (r.status) {
