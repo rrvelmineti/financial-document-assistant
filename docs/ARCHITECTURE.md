@@ -513,10 +513,11 @@ buyer                                gateway                               verif
   (UPDATE, DELETE and TRUNCATE rejected), hash-chained (`record_hash = sha256(prev_hash + record_json)`). The hashed
   public part commits to a salted private part (`private_commitment = sha256(private_json)`).
 - **Anchoring** (`gateway/src/anchor.ts`). The head is published in a Concordium RegisterData transaction: by the
-  owner at checkpoints (`npm run audit:anchor`, seller key, listed in `docs/evidence/audit-anchors.json`) and by the
-  gateway's periodic job every 30 minutes when the head has moved, from a dedicated account named at
-  `/audit/anchoring` and pinned in the Agent Card. `npm run audit:verify` replays the chain and checks both kinds of
-  anchor on chain.
+  owner at checkpoints (`npm run audit:anchor`, seller key, listed in `docs/evidence/audit-anchors.json`). The
+  gateway also has a periodic job (every 30 minutes when the head has moved, from a dedicated account named at
+  `/audit/anchoring` and pinned in the Agent Card); it is switched on but, as of 9 December 2026, has not yet
+  written an anchor on chain, and on the free plan its timer only runs while the service is awake.
+  `npm run audit:verify` replays the chain and checks every anchor it finds on chain.
 - **Same rules on every route.** `/ask` (HTTP), `/mcp` (`gateway/src/mcp.ts`) and `/a2a` (section 11) share the
   price, scheme, buyer-proof check, billing rule, audit-before-settle check and audit chain; each record names its
   `transport`.

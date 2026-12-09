@@ -224,9 +224,10 @@ cd gateway && npm ci && GATEWAY_URL=https://verifiedanswers-gateway.onrender.com
 
 The owner's checkpoint anchors are listed in [docs/evidence/audit-anchors.json](docs/evidence/audit-anchors.json);
 the first one anchors record #45 ([transaction](https://ccdexplorer.io/testnet/transaction/042aa5721b81220af6fbe61471f2c69d18ad1e3f95e99e99e3f78703bf9244c6)).
-The gateway also anchors the head every 30 minutes when it has moved, from a dedicated account named at
-[`/audit/anchoring`](https://verifiedanswers-gateway.onrender.com/audit/anchoring); `audit:verify` finds those
-anchors on chain too.
+The gateway also has a periodic anchoring job (every 30 minutes when the head has moved, from a dedicated account
+named at [`/audit/anchoring`](https://verifiedanswers-gateway.onrender.com/audit/anchoring)). It is switched on, but
+as of 9 December 2026 it has not yet written an anchor on chain, so the anchors on chain today are the owner's
+checkpoints. `audit:verify` would find the job's anchors on chain too.
 
 ## Honest limitations
 
@@ -241,11 +242,11 @@ anchors on chain too.
 - **"Never submitted" is the seller's promise.** Until a free answer's signed transfer expires (120 s by default),
   the gateway holds a signature it could still settle. The buyer can check afterwards that its nonce and balance
   did not change; the demo prints the balance after every question.
-- **The audit head is anchored periodically, not on every record.** The gateway's anchoring job anchors the head
-  every 30 minutes when it has moved (a Concordium RegisterData transaction), from a dedicated account
-  (`3NeXWVBa…`, named in the Agent Card and at `/audit/anchoring`). The owner also anchors checkpoints with the
-  seller key (`npm run audit:anchor`), for example after each re-pin; that key also controls agent 1843's registry
-  entry, so it stays off the public gateway. Records up to the last anchor can't be rewritten unnoticed; newer ones
+- **The audit head is anchored at checkpoints, not on every record.** The owner anchors checkpoints with the
+  seller key (`npm run audit:anchor`), for example after each re-pin (latest: record #98, 9 December); that key also
+  controls agent 1843's registry entry, so it stays off the public gateway. A periodic anchoring job from a
+  dedicated account (`3NeXWVBa…`, named in the Agent Card and at `/audit/anchoring`) is switched on but has not yet
+  written an anchor on chain; on the free plan its 30-minute timer also only runs while the service is awake. Records up to the last anchor can't be rewritten unnoticed; newer ones
   rely on the hash chain until the next anchor. Production moves the anchoring key to a KMS or an operator.
 - **Audit records are private by default, with one gap.** The public sees only each record's sequence number, time,
   verdict, charge, transaction, record hash and previous hash. Questions and payer addresses are shown only for the

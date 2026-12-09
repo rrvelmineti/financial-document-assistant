@@ -2,7 +2,7 @@
 
 *Concordium Trusted Agents Hackathon submission. Testnet only.*
 
-**AI agents pay over x402 on Concordium only for financial answers that pass a quote-and-figure verifier.** Withheld and not-found answers cost nothing. Every answer writes a hash-chained audit record in the style of EU AI Act Article 12. The chain's head is anchored on Concordium every 30 minutes when it has moved, by a dedicated anchoring account, and at checkpoints by the owner (records #45, #66, #86 and #98, [list of anchors](evidence/audit-anchors.json)), which makes the log tamper-evident to outsiders up to the newest anchor. The seller is registered in the Concordium Agent Registry (CIS-8004) with a Verified by Concordium badge. A buyer agent finds it there, checks the badge and pays.
+**AI agents pay over x402 on Concordium only for financial answers that pass a quote-and-figure verifier.** Withheld and not-found answers cost nothing. Every answer writes a hash-chained audit record in the style of EU AI Act Article 12. The chain's head is anchored on Concordium at checkpoints by the owner (records #45, #66, #86 and #98, [list of anchors](evidence/audit-anchors.json)), which makes the log tamper-evident to outsiders up to the newest anchor. The seller is registered in the Concordium Agent Registry (CIS-8004) with a Verified by Concordium badge. A buyer agent finds it there, checks the badge and pays.
 
 ## In three points
 
@@ -110,8 +110,9 @@ Our difference:
 - there is no charge when the check fails;
 - the seller is a Concordium-verified agent (registry entry, pinned card, badge);
 - both sides prove facts about their identity in zero knowledge, checked with Concordium's verifier;
-- every answer has a hash-chained audit record, and the chain head is anchored on Concordium every 30 minutes by a
-  dedicated account and at checkpoints by the owner (`npm run audit:anchor`), all checked by `npm run audit:verify`.
+- every answer has a hash-chained audit record, and the chain head is anchored on Concordium at checkpoints by the
+  owner (`npm run audit:anchor`), checked by `npm run audit:verify`. A periodic anchoring job from a dedicated account
+  is switched on but has not yet written an anchor on chain.
 
 ## Concordium integration
 
@@ -137,7 +138,7 @@ Article 12 requires automatic logging for high-risk AI systems. This system is p
 | (d) Natural persons involved in verification | The paying account (`payment.payer`), which is identity-backed, and `buyer_proof`: whether the payer's zero-knowledge proof (an adult behind the account, checked by Concordium's verifier) was verified, without storing who they are; human reviews stay in the engine's review queue (`/api/review-queue`) |
 | Traceability | Model, `verifier_version`, engine release (git commit), engine `question_id`, verdict, billing decision and reason, settlement status and transaction hash |
 
-These fields are in each record's private part. The public part commits to it, so the chain can be verified by anyone, and the full record is shown to the payer, the operator, or anyone for the demo buyer's records. Integrity comes from the append-only table and the hash chain. The operator controls both, so on its own the chain could still be rewritten together with its head. The head is therefore anchored on chain in a Concordium RegisterData transaction ([list of anchors](evidence/audit-anchors.json)); `npm run audit:verify` reads each anchor back from chain and fails if the record it names no longer hashes to the anchored head. The gateway's periodic anchoring job anchors the head every 30 minutes when it has moved, from a dedicated account (`3NeXWVBaahqeE6GWk9YLFHFhNdFA4aJYzKUQ97XnswsYsA3Ncj`, pinned in the Agent Card and named at `/audit/anchoring`). The owner also anchors checkpoints with the seller key (that key also controls the registry entry, so it is not put on the public gateway). `npm run audit:verify` checks the listed anchors and finds the periodic job's anchors on chain. Records after the newest anchor are covered by the hash chain only until the next one; production moves the anchoring key to a KMS or an operator. For retention of at least 6 months (Art. 19), see the go-live plan.
+These fields are in each record's private part. The public part commits to it, so the chain can be verified by anyone, and the full record is shown to the payer, the operator, or anyone for the demo buyer's records. Integrity comes from the append-only table and the hash chain. The operator controls both, so on its own the chain could still be rewritten together with its head. The head is therefore anchored on chain in a Concordium RegisterData transaction ([list of anchors](evidence/audit-anchors.json)); `npm run audit:verify` reads each anchor back from chain and fails if the record it names no longer hashes to the anchored head. The owner anchors checkpoints with the seller key (that key also controls the registry entry, so it is not put on the public gateway). The gateway also has a periodic anchoring job (every 30 minutes when the head has moved, from a dedicated account, `3NeXWVBaahqeE6GWk9YLFHFhNdFA4aJYzKUQ97XnswsYsA3Ncj`, pinned in the Agent Card and named at `/audit/anchoring`); it is switched on but, as of 9 December 2026, has not yet written an anchor on chain. `npm run audit:verify` checks the listed anchors and would find the job's anchors on chain too. Records after the newest anchor are covered by the hash chain only until the next one; production moves the anchoring key to a KMS or an operator. For retention of at least 6 months (Art. 19), see the go-live plan.
 
 ## Evidence
 
@@ -205,7 +206,7 @@ All on Concordium testnet. The [README](../README.md#live-links-testnet) has the
   - Run a second facilitator for redundancy.
 - **Audit.**
   - Keep records for at least 6 months (Art. 19) with daily off-site backups.
-  - Anchor the chain head on chain on a schedule. On testnet this runs today: a dedicated anchoring account anchors the head every 30 minutes when it has moved (`AUDIT_ANCHOR_INTERVAL_MINUTES=30`), and the owner adds checkpoints with a Concordium `RegisterData` transaction (`npm run audit:anchor`, listed in `docs/evidence/audit-anchors.json`), so anyone can prove the log was not rewritten. In production the anchoring key moves to a KMS-backed signer or an operator.
+  - Anchor the chain head on chain on a schedule. On testnet the job is switched on (a dedicated anchoring account, every 30 minutes when the head has moved, `AUDIT_ANCHOR_INTERVAL_MINUTES=30`) but has not yet written an anchor on chain; today the owner adds checkpoints with a Concordium `RegisterData` transaction (`npm run audit:anchor`, listed in `docs/evidence/audit-anchors.json`), so anyone can prove the log was not rewritten. In production the anchoring key moves to a KMS-backed signer or an operator.
   - Add a per-buyer export.
 - **Business.** Per-answer pricing for agent builders in finance (analyst copilots, compliance bots) who need figures they can cite. The pay-on-verify guarantee is the selling point. The corpus grows by upload; each customer corpus would get its own registered agent and card.
 

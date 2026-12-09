@@ -69,9 +69,10 @@ no number.
 - EU AI Act Article 19: keep the automatic logs for **at least 6 months**. We would keep them longer if a customer's
   sector requires it.
 - Daily off-site backups of the append-only audit table.
-- Anchor the chain head at regular intervals. This already runs on testnet: a dedicated anchoring account anchors
-  the head in a Concordium RegisterData transaction every 30 minutes when it has moved (named at `/audit/anchoring`
-  and in the Agent Card), and the owner adds checkpoints with the seller key (`npm run audit:anchor`; records #45,
+- Anchor the chain head at regular intervals. On testnet the job is switched on (a dedicated anchoring account, a
+  Concordium RegisterData transaction every 30 minutes when the head has moved, named at `/audit/anchoring` and in
+  the Agent Card) but has not yet written an anchor on chain, and on the free plan its timer only runs while the
+  service is awake; today the owner adds checkpoints with the seller key (`npm run audit:anchor`; records #45,
   #66, #86 and #98 in [audit-anchors.json](evidence/audit-anchors.json)). `npm run audit:verify` reads the anchors
   back, so the log up to the newest anchor is tamper-evident to outsiders. Records after the newest anchor are
   covered by the hash chain only until the next one. In production the anchoring key moves to a KMS-backed signer
@@ -112,8 +113,9 @@ with the evidence from the pilot.
 ## 11. What is still missing
 
 - Mainnet registration and a stablecoin price above the settlement fee.
-- The anchoring key in a KMS or with an operator. Periodic anchoring by a dedicated account runs on testnet today
-  (`AUDIT_ANCHOR_INTERVAL_MINUTES=30`); its key is a Render secret on the gateway.
+- Periodic anchoring that actually lands on chain, on always-on hosting, with the anchoring key in a KMS or with an
+  operator. On testnet the job is switched on (`AUDIT_ANCHOR_INTERVAL_MINUTES=30`, key as a Render secret) but has not
+  yet written an anchor.
 - Customer document upload through the paid route, and isolation between customers.
 - Answers that need a calculation. The verifier withholds any figure that is not on the page.
 - Monitoring, alerting and a service level for buyers.

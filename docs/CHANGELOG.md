@@ -7,7 +7,7 @@
 
 **Audit**
 - The audit head is anchored on chain again after the re-pin (record #98, `2b6a2ea7…`; no new records in between).
-- Periodic anchoring is live: a dedicated account anchors the head every 30 minutes when it has moved, named at `/audit/anchoring`.
+- Periodic anchoring from a dedicated account (every 30 minutes when the head has moved, named at `/audit/anchoring`) is switched on, but has not yet written an anchor on chain; the anchors on chain are the owner's checkpoints.
 - `/mcp` and `/a2a`, like `/ask`, do not settle while the audit log is down: the answer is withheld and the record is `settle_failed` with `audit_unavailable`.
 
 **Demo**
