@@ -158,6 +158,7 @@ export function createApp({ config, facilitator, audit: store, engineFetch = fet
   });
 
   app.get("/", (req, res) => {
+    res.vary("Accept");
     // Browsers get a landing page; agents and scripts (anything not preferring text/html) get the JSON index.
     if (req.accepts(["application/json", "text/html"]) === "text/html") {
       res.setHeader("Content-Security-Policy", "default-src 'none'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'");
@@ -275,6 +276,7 @@ export function createApp({ config, facilitator, audit: store, engineFetch = fet
     res.json((await audit.list(after, limit)).map((row) => viewOf(row, access)));
   });
   app.get("/audit/:id", async (req, res) => {
+    res.vary("Accept");
     const row = await audit.get(req.params.id);
     if (!row) return void res.status(404).json({ error: "No such audit record." });
     res.setHeader("Cache-Control", "no-store");

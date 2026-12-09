@@ -346,6 +346,25 @@ describe("landing page and shared navigation", () => {
     }
   });
 
+  it("/ and /audit/:id tell caches the answer depends on Accept", async () => {
+    const { audit_id } = await (await ask("verified: vary")).json();
+    for (const path of ["/", `/audit/${audit_id}`]) {
+      for (const accept of [BROWSER, "application/json"]) {
+        const res = await fetch(`${base}${path}`, { headers: { accept } });
+        expect(res.headers.get("vary") ?? "", `${path} ${accept}`).toMatch(/\bAccept\b/i);
+      }
+    }
+  });
+
+  it("the main button stays readable in dark mode", async () => {
+    const html = await (await fetch(`${base}/`, { headers: { accept: BROWSER } })).text();
+    // Same specificity, so the dark-mode override must come after the base rule (white text on light blue is ~2:1).
+    const baseRule = html.indexOf(".cta a.primary { background");
+    const dark = html.search(/@media \(prefers-color-scheme: dark\) \{ \.cta a\.primary \{ color: #111; \} \}/);
+    expect(baseRule).toBeGreaterThan(-1);
+    expect(dark).toBeGreaterThan(baseRule);
+  });
+
   it("/, /try, /dashboard and /prove share one navigation bar", async () => {
     for (const path of ["/", "/try", "/dashboard"]) { // /prove: prove.test.ts
       const html = await (await fetch(`${base}${path}`, { headers: { accept: BROWSER } })).text();

@@ -41,6 +41,7 @@ a { color: var(--link); } .muted { color: var(--muted); }
 .cta a { display: inline-block; padding: 12px 20px; border-radius: 8px; font-weight: 600; text-decoration: none; min-height: 44px; }
 .cta a.primary { background: var(--link); color: #fff; }
 .cta a.secondary { border: 1px solid var(--link); }
+@media (prefers-color-scheme: dark) { .cta a.primary { color: #111; } }
 ol.steps { padding-left: 1.3em; margin: 0; } ol.steps li { margin: 6px 0; }
 .card { background: var(--card); border: 1px solid var(--line); border-radius: 8px; padding: 12px 14px; }
 dl { margin: 0; display: grid; grid-template-columns: max-content 1fr; gap: 6px 14px; }

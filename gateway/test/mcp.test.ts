@@ -209,6 +209,8 @@ describe("MCP tool ask_verified", () => {
       expect(JSON.stringify(r)).not.toContain("$2,968 million");
       expect(body(r).charge).toEqual({ amount: "0", asset: "CCD" });
       expect(facilitator.settled).toHaveLength(0);
+      // No receipt for an answer that was not paid for: a receipt would open the stored answer at /audit/:id.
+      expect(body(r)).not.toHaveProperty("receipt_token");
       const rows = await audit.list(before, 10);
       expect(rows).toHaveLength(1);
       expect(rows[0].record.payment).toMatchObject({ settlement_status: "settle_failed", transaction: null, error: "audit_unavailable" });

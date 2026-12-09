@@ -137,7 +137,7 @@ export function mcpRouter({ config, facilitator, audit, engineFetch, gate }: Mcp
           call.auditDown = true;
           return asJson(
             {
-              error: "The audit log is unavailable, so this answer is not charged or delivered.", audit_id: id, receipt_token: receipt.token,
+              error: "The audit log is unavailable, so this answer is not charged or delivered.", audit_id: id,
               charge: { amount: "0", asset: config.priceAsset },
             },
             true,
