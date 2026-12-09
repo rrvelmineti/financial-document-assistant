@@ -31,7 +31,6 @@
 - Audit appends are retried three times on every transport; failures that remain are counted on `/health` as `audit_write_failures`. A verified HTTP answer is not settled when the audit store does not answer.
 
 **Docs**
-- `docs/FIX-PLAN.md`: the plan for these fixes, the demo video and deeper Concordium integration.
 - The write-up leads with three points (pay on verify, trust through the registry, audit), drops the CIS-8 demonstration link from the pitch and updates the honest limitations.
 
 ## 2026-12-08
