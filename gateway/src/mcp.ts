@@ -135,6 +135,7 @@ export function mcpRouter({ config, facilitator, audit, engineFetch, gate }: Mcp
         } catch (e) {
           console.error("[audit] store unavailable before settlement, not charging:", e);
           call.auditDown = true;
+          call.receiptSha256 = undefined; // no receipt is handed out, so none is stored
           return asJson(
             {
               error: "The audit log is unavailable, so this answer is not charged or delivered.", audit_id: id,

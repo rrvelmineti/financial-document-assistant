@@ -348,7 +348,8 @@ describe("landing page and shared navigation", () => {
 
   it("/ and /audit/:id tell caches the answer depends on Accept", async () => {
     const { audit_id } = await (await ask("verified: vary")).json();
-    for (const path of ["/", `/audit/${audit_id}`]) {
+    // Including the 404 for an unknown record, which returns early.
+    for (const path of ["/", `/audit/${audit_id}`, "/audit/00000000-0000-4000-8000-000000000000"]) {
       for (const accept of [BROWSER, "application/json"]) {
         const res = await fetch(`${base}${path}`, { headers: { accept } });
         expect(res.headers.get("vary") ?? "", `${path} ${accept}`).toMatch(/\bAccept\b/i);

@@ -214,6 +214,8 @@ describe("MCP tool ask_verified", () => {
       const rows = await audit.list(before, 10);
       expect(rows).toHaveLength(1);
       expect(rows[0].record.payment).toMatchObject({ settlement_status: "settle_failed", transaction: null, error: "audit_unavailable" });
+      // No receipt was issued, so none is stored: nothing can ever open this unpaid answer.
+      expect(rows[0].receipt_sha256).toBeNull();
     } finally {
       audit.head = head;
     }
