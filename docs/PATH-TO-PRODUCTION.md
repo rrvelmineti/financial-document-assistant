@@ -22,7 +22,8 @@ answers on mainnet, in order. The technical switches are in [HACKATHON.md, "Path
 
 - Price each answer in a Concordium protocol-level token (PLT) such as a USD or EUR stablecoin, with `PRICE_ASSET`.
   Buyers then budget in a currency their finance team already uses.
-- The x402 Concordium scheme already supports PLT transfers. The facilitator needs a `maxAmount` cap for the new asset.
+- The x402 Concordium scheme already supports PLT transfers, and the code for PLT pricing is ready and tested (the
+  facilitator caps each asset with `MAX_AMOUNTS`); it has not yet run live.
 
 ## 3. First customers
 
@@ -68,11 +69,13 @@ no number.
 - EU AI Act Article 19: keep the automatic logs for **at least 6 months**. We would keep them longer if a customer's
   sector requires it.
 - Daily off-site backups of the append-only audit table.
-- Anchor the chain head continuously. The head is already anchored on Concordium at checkpoints, in RegisterData
-  transactions (`npm run audit:anchor`; records #45, #66 and #86 in [audit-anchors.json](evidence/audit-anchors.json)),
-  and `npm run audit:verify` reads each anchor back, so the log up to the newest anchor is tamper-evident to
-  outsiders. What is missing is anchoring at regular intervals: records after the newest anchor are covered by the
-  hash chain only, which the operator could still rewrite together with its head (see §11).
+- Anchor the chain head at regular intervals. This already runs on testnet: a dedicated anchoring account anchors
+  the head in a Concordium RegisterData transaction every 30 minutes when it has moved (named at `/audit/anchoring`
+  and in the Agent Card), and the owner adds checkpoints with the seller key (`npm run audit:anchor`; records #45,
+  #66, #86 and #98 in [audit-anchors.json](evidence/audit-anchors.json)). `npm run audit:verify` reads the anchors
+  back, so the log up to the newest anchor is tamper-evident to outsiders. Records after the newest anchor are
+  covered by the hash chain only until the next one. In production the anchoring key moves to a KMS-backed signer
+  or an operator (see §11).
 - **Privacy (done).** The public sees only each record's sequence number, time, verdict, charge, transaction,
   record hash and previous hash. The hashed record commits to a salted private part (question, answer, citations,
   payer), so the whole chain is still publicly verifiable. Full records go to the payer, which opens its own with
@@ -109,9 +112,8 @@ with the evidence from the pilot.
 ## 11. What is still missing
 
 - Mainnet registration and a stablecoin price above the settlement fee.
-- Continuous anchoring of the audit chain head. Today the head is anchored at checkpoints by the owner
-  (`npm run audit:anchor`, seller key on the owner's machine). Production needs a dedicated anchoring key or
-  operator, so the gateway's anchoring job (`AUDIT_ANCHOR_INTERVAL_MINUTES`, off) can run without the seller key.
+- The anchoring key in a KMS or with an operator. Periodic anchoring by a dedicated account runs on testnet today
+  (`AUDIT_ANCHOR_INTERVAL_MINUTES=30`); its key is a Render secret on the gateway.
 - Customer document upload through the paid route, and isolation between customers.
 - Answers that need a calculation. The verifier withholds any figure that is not on the page.
 - Monitoring, alerting and a service level for buyers.

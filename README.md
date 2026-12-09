@@ -20,7 +20,8 @@ If the check fails, or the documents don't hold the answer, the buyer pays nothi
    registry MCP and finds the seller, agent `1843`.
 2. **Trust.** The buyer fetches the seller's Agent Card. It checks that the card's SHA-256 matches the hash
    pinned on chain, that the Verified by Concordium badge is valid, and that the agent is active. It will only
-   pay the `agentWallet` registered on chain.
+   pay the `agentWallet` registered on chain, and only a seller it pinned (`AGENT_TOKEN_ADDRESS`) or listed
+   (`TRUSTED_SELLERS`).
 3. **Prove identity, both ways, in zero knowledge.** The buyer fetches the seller's Concordium Web3 ID proof
    (`/.well-known/concordium-proof.json`) and has Concordium's testnet verifier check it: the owner of the payTo
    account is 18 or over, the proof is bound to this gateway and this payTo, and its credential is the payTo
@@ -31,11 +32,12 @@ If the check fails, or the documents don't hold the answer, the buyer pays nothi
    signs a sponsored transfer, so it needs no CCD for fees. The seller's facilitator verifies the signature,
    amount, recipient and balance before any work starts.
 5. **Answer and check.** The engine answers from public US government financial reports. A deterministic
-   verifier checks that every quote appears word for word on the cited page and every figure appears in a
-   cited quote.
+   verifier (`quote-and-figure/4`) checks that every quote appears word for word on the cited page, every figure
+   appears in a cited quote, and each figure keeps its quote's meaning: the same scale, sign, direction and line
+   item.
 6. **Settle or skip.** Verified: the facilitator settles the payment on chain. Withheld or not found: settlement
-   is skipped and the signed transfer is never submitted. Either way, the answer gets a hash-chained audit
-   record.
+   is skipped and the signed transfer is never submitted, and the buyer gets only the status and the reason, with
+   no answer text or quotes. Either way, the answer gets a hash-chained audit record.
 
 ```mermaid
 sequenceDiagram
@@ -65,7 +67,7 @@ sequenceDiagram
         F->>C: co-sign as sponsor and submit
         G-->>B: answer, receipt with tx hash, audit_id
     else withheld or not found
-        G-->>B: answer, no charge, audit_id (transfer never submitted)
+        G-->>B: status and reason only (no answer text or quotes), no charge, audit_id (transfer never submitted)
     end
 ```
 
@@ -101,6 +103,7 @@ The services run on Render's free plan. The first request after 15 quiet minutes
 | Agent Card | https://verifiedanswers-gateway.onrender.com/.well-known/agent-card.json |
 | Public badge check (expect `badge_valid: true`) | https://agent-registry-mcp.concordium.com/v1/check-badge/JyP9UrFVDuoLXrDcfXPYK?network=testnet |
 | Audit chain head | https://verifiedanswers-gateway.onrender.com/audit/head |
+| Audit anchoring: the accounts that anchor the chain head on chain (owner checkpoints and the periodic job) | https://verifiedanswers-gateway.onrender.com/audit/anchoring |
 | Make a zero-knowledge identity proof with the Concordium Wallet for Web (seller or buyer; nothing revealed) | https://verifiedanswers-gateway.onrender.com/prove |
 | The seller's zero-knowledge identity proof (18 or over; buyers check it with Concordium's testnet verifier before paying) | https://verifiedanswers-gateway.onrender.com/.well-known/concordium-proof.json |
 
@@ -118,13 +121,17 @@ Agent id `1843`, token address `JyP9UrFVDuoLXrDcfXPYK`, registry contract `<1280
 | Audit head anchored on chain after that re-pin (record #86) | [`c6c7a471…`](https://ccdexplorer.io/testnet/transaction/c6c7a4716aafbc06298058e3fbb6232b417092968c4361eb2e26827b1badac21) |
 | CIS-8 `registerExternalKey` (contract `<12801,0>`): links EVM `eip155:11155111:0x886abD6e…` to the seller account (demonstration key, generated for this link and then discarded) | [`436cacdf…`](https://ccdexplorer.io/testnet/transaction/436cacdfc200a7327f812f992a2b8cd6fefb2e14ee384411cd9475df115b0afe) |
 | CIS-8004 `setExternalReference`: that CIS-8 key becomes agent 1843's external reference | [`d902cde6…`](https://ccdexplorer.io/testnet/transaction/d902cde6f888b737c34ba52c80ae1f332ec8b7135b71fb5015485dbab426784b) |
-| `setAgentURI`: re-pin with the A2A endpoint (card `url` → `/a2a`, a2a-x402 v0.2) and the CIS-8 link block (**current card**, sha256 `283ef4c0…`) | [`242f4880…`](https://ccdexplorer.io/testnet/transaction/242f4880d777beae0a7b81076d207c5f2b75e3d26f1de5d5cfaa4931c10c5546) |
+| `setAgentURI`: re-pin with the A2A endpoint (card `url` → `/a2a`, a2a-x402 v0.2) and the CIS-8 link block (card sha256 `283ef4c0…`) | [`242f4880…`](https://ccdexplorer.io/testnet/transaction/242f4880d777beae0a7b81076d207c5f2b75e3d26f1de5d5cfaa4931c10c5546) |
 | Audit head anchored on chain after that re-pin (record #98) | [`7ba9fb24…`](https://ccdexplorer.io/testnet/transaction/7ba9fb248c31d9f4d2f69aa3dddb3ba169ea99b4e88d69563820c319940fc48e) |
-| Paid answer over HTTP: DIF net income 2024 (verifier `/1`; today's strict `/2` withholds it, see below) | [`9f8e2e34…`](https://ccdexplorer.io/testnet/transaction/9f8e2e34db31de1eee83730ef0a8f8e0e805a76807e036304a96c60aa4e3e701) |
+| `setAgentURI`: re-pin with verifier `quote-and-figure/4` and the periodic anchoring account (**current card**, sha256 `06b70f9a…`) | [`7d216318…`](https://ccdexplorer.io/testnet/transaction/7d2163184f88744d0a62f40b9c8f361851e597dfe95a9dcda364f1c5aa6a808e) |
+| Audit head re-anchored after that re-pin (record #98, no new records in between) | [`2b6a2ea7…`](https://ccdexplorer.io/testnet/transaction/2b6a2ea747005d94057d970b546e84bbc835ccda474f47ea0b6554f369cba9d2) |
+| Paid answer over HTTP: DIF net income 2024 (verifier `/1`; withheld under `/2`, verified again since `/3`, see below) | [`9f8e2e34…`](https://ccdexplorer.io/testnet/transaction/9f8e2e34db31de1eee83730ef0a8f8e0e805a76807e036304a96c60aa4e3e701) |
 | Paid answer over HTTP: US budget deficit FY2025 | [`071efd75…`](https://ccdexplorer.io/testnet/transaction/071efd7573e18865035865cf3bd89faa328da11f02c74adc60245725e1876e66) |
 | Paid answer over MCP: US budget deficit FY2025 | [`610cb845…`](https://ccdexplorer.io/testnet/transaction/610cb845ece25ce92b60e425a44c3e97df2ebf6bbd408ea65aad5fdcf64b452b) |
 | Paid answer over A2A (`message/send`, a2a-x402 v0.2, official `@a2a-js/sdk` client): US budget deficit FY2025, against the re-pinned card ([audit #97](https://verifiedanswers-gateway.onrender.com/audit/0a8bd70f-bb2a-4988-a640-bcee67a736fd)) | [`aee09706…`](https://ccdexplorer.io/testnet/transaction/aee097066b011a0119310f48370fda4de28a7577a45318fc7994f6a3e0de3c08) |
-| Latest `npm run demo` (7 Dec): budget deficit, first of four paid answers | [`368ef91d…`](https://ccdexplorer.io/testnet/transaction/368ef91d02acf63ca971a795de3687df1170e46dc6f61abe946f3e1f66e88c90) |
+| 9 Dec, verifier `/4`, through `/try`: US budget deficit FY2025 ([audit #99](https://verifiedanswers-gateway.onrender.com/audit/b6fbe7c5-3f82-47b1-b06e-c457aef9d998)) | [`08a0af4e…`](https://ccdexplorer.io/testnet/transaction/08a0af4eba0dd34b3d5a6e437de1437f76a15baac7c0845c73105fa7bf0c4343) |
+| 9 Dec, verifier `/4`, through `/try`: DIF net income 2024 ([audit #103](https://verifiedanswers-gateway.onrender.com/audit/2e6ba35f-ccd3-46c3-bf89-2a18b1eb2641)) | [`fef21350…`](https://ccdexplorer.io/testnet/transaction/fef21350e8ae40c9dd2482f418664fddfca8db3680a1d537ec510532b4037ca5) |
+| 9 Dec, verifier `/4`, through `/try`: Apple revenue, not in the documents, free ([audit #102](https://verifiedanswers-gateway.onrender.com/audit/efa48db2-fec1-4958-b7ad-db96d3b6500c)) | none: the signed transfer was never submitted |
 | Paid answer with both identity proofs checked (seller proof, then the buyer's proof required by the gateway): budget deficit, 7 Dec ([audit #78](https://verifiedanswers-gateway.onrender.com/audit/89d82fca-dea0-4343-aa09-151a2c0e3ff3), `buyer_proof: verified`) | [`48a7526d…`](https://ccdexplorer.io/testnet/transaction/48a7526dedc7c4ed05fb6bbc845b7844f5de0800b85721d2d619899a2100aa38) |
 | Paid answer over HTTP: debt-to-GDP FY2025 | [`d5fa6eb5…`](https://ccdexplorer.io/testnet/transaction/d5fa6eb5f15e8cc7c2cbd501e350cc0065be29aafff0fcabb6d2754918ac7f35) |
 
@@ -137,9 +144,11 @@ There are two kinds:
   [audit #14](https://verifiedanswers-gateway.onrender.com/audit/87a37d3e-5a9a-4fb3-8d41-8bebc91c3ea4) the answer to "What was the Deposit Insurance
   Fund's net income for 2024?" said "December 31", and the strict verifier withheld it because "31" is not in the
   quote: `unverified`, `not_charged`, no transaction. That was the verifier being over-cautious about a date, not
-  catching an invented figure: the page header says "For the Years Ended December 31". Verifier `quote-and-figure/3`
-  allows the day of a date that a cited page writes out, and the same question was verified and charged 3 of 3 on
-  7 December (for example [audit #62](https://verifiedanswers-gateway.onrender.com/audit/fc4eee38-58c0-40fd-86a9-b3d5656a63bf));
+  catching an invented figure: the page header says "For the Years Ended December 31". Since `quote-and-figure/3`
+  the verifier allows the day of a date that a cited page writes out, and the same question was verified and charged
+  3 of 3 on 7 December (for example [audit #62](https://verifiedanswers-gateway.onrender.com/audit/fc4eee38-58c0-40fd-86a9-b3d5656a63bf)).
+  The current verifier is `quote-and-figure/4`, and the question was verified and charged again under it on
+  9 December ([audit #103](https://verifiedanswers-gateway.onrender.com/audit/2e6ba35f-ccd3-46c3-bf89-2a18b1eb2641));
   an invented day or figure is still withheld (see [DEMO-QUESTIONS.md](docs/DEMO-QUESTIONS.md)). Full runs with balances and audit hashes are in
 [`docs/evidence/`](docs/evidence/).
 
@@ -213,36 +222,40 @@ cd gateway && npm ci && GATEWAY_URL=https://verifiedanswers-gateway.onrender.com
 # behind an HTTPS-only proxy (gRPC :20000 blocked): add CCD_SUBMIT=wallet-proxy
 ```
 
-The anchors are listed in [docs/evidence/audit-anchors.json](docs/evidence/audit-anchors.json); the first one
-anchors record #45 ([transaction](https://ccdexplorer.io/testnet/transaction/042aa5721b81220af6fbe61471f2c69d18ad1e3f95e99e99e3f78703bf9244c6)).
+The owner's checkpoint anchors are listed in [docs/evidence/audit-anchors.json](docs/evidence/audit-anchors.json);
+the first one anchors record #45 ([transaction](https://ccdexplorer.io/testnet/transaction/042aa5721b81220af6fbe61471f2c69d18ad1e3f95e99e99e3f78703bf9244c6)).
+The gateway also anchors the head every 30 minutes when it has moved, from a dedicated account named at
+[`/audit/anchoring`](https://verifiedanswers-gateway.onrender.com/audit/anchoring); `audit:verify` finds those
+anchors on chain too.
 
 ## Honest limitations
 
-- **Testnet only**, priced in CCD. A stablecoin (PLT) and mainnet are configuration changes that are not done yet
-  (see [path to production](docs/PATH-TO-PRODUCTION.md)).
+- **Testnet only**, priced in CCD. Stablecoin (PLT) pricing: code ready and tested, not yet run live. Mainnet is a
+  configuration change that is not done yet (see [path to production](docs/PATH-TO-PRODUCTION.md)).
 - **Three public reports only**: FDIC, SEC and US Treasury, 410 pages. Buyers cannot upload their own documents
   through the paid route yet.
 - **Render free plan.** Services sleep after 15 minutes; the first call takes about 50 seconds. The buyer waits
   for all three services before it signs anything.
-- **The verifier proves quotes and figures are in the source**, not that the answer interprets them correctly.
-  Calculated figures are withheld by design.
+- **The verifier proves quotes and figures are in the source** and keep their scale, sign, direction and
+  line-item words, not that the answer interprets them correctly. Calculated figures are withheld by design.
 - **"Never submitted" is the seller's promise.** Until a free answer's signed transfer expires (120 s by default),
   the gateway holds a signature it could still settle. The buyer can check afterwards that its nonce and balance
   did not change; the demo prints the balance after every question.
-- **The audit head is anchored at checkpoints, not continuously.** I anchor it by hand with `npm run audit:anchor`
-  (a Concordium RegisterData transaction) at checkpoints: before and after re-pinning the card, before recording and
-  after submission. Records up to the last anchor can't be rewritten unnoticed; newer ones rely on the hash chain
-  until the next anchor. The anchoring key is the seller key, which also controls agent 1843's registry entry, so
-  it stays on my machine and off the public gateway. Production uses a dedicated anchoring key or operator; the
-  gateway's hourly anchoring job is in the code but off.
+- **The audit head is anchored periodically, not on every record.** The gateway's anchoring job anchors the head
+  every 30 minutes when it has moved (a Concordium RegisterData transaction), from a dedicated account
+  (`3NeXWVBa…`, named in the Agent Card and at `/audit/anchoring`). The owner also anchors checkpoints with the
+  seller key (`npm run audit:anchor`), for example after each re-pin; that key also controls agent 1843's registry
+  entry, so it stays off the public gateway. Records up to the last anchor can't be rewritten unnoticed; newer ones
+  rely on the hash chain until the next anchor. Production moves the anchoring key to a KMS or an operator.
 - **Audit records are private by default, with one gap.** The public sees only each record's sequence number, time,
   verdict, charge, transaction, record hash and previous hash. Questions and payer addresses are shown only for the
   demo buyer's records (public demo data), to the payer with its receipt token, and to the operator. The hashed
   record commits to the private part, so anyone can still verify the whole chain. The gap: a charged answer's
   transaction on CCDExplorer shows the payer's account, as every on-chain transfer does.
 - **Identity proofs trust Concordium's hosted verifier.** It checks the zero-knowledge proofs and that the
-  credential exists and is active; we check the binding, the issuer, the facts and the account ourselves. A
-  production buyer or seller would run its own verifier. If the verifier cannot be reached, the check fails closed.
+  credential exists and is active; we check the binding, the issuer, the facts and the account ourselves, on every
+  request. The hosted verifier's acceptance of a proof file is reused for 600 s (`VERIFIER_CACHE_SECONDS`) before
+  it is asked again. A production buyer or seller would run its own verifier. If the verifier cannot be reached, the check fails closed.
 - **A proof is account-bound, not per request.** The buyer's proof is bound to its account, so it is useless for any
   other payer, but the same file is attached to every payment until it is remade. The binding is the x402 issue
   #4182 scheme; per-request challenges need the newer Verify and Access (V1) flow, which needs a self-hosted
@@ -271,7 +284,7 @@ anchors record #45 ([transaction](https://ccdexplorer.io/testnet/transaction/042
 | Folder | What it is |
 | --- | --- |
 | `backend/` | Python engine (FastAPI): retrieval, answer and strict verifier |
-| `gateway/` | x402 seller: paid `/ask` and `/mcp`, audit chain, Agent Card, dashboard, registry scripts |
+| `gateway/` | x402 seller: paid `/ask`, `/mcp` and `/a2a`, audit chain, Agent Card, dashboard, registry scripts |
 | `facilitator/` | x402 facilitator: verifies and settles payments, sponsors fees |
 | `buyer/` | Buyer agent: registry discovery, badge check, pays only for verified answers |
 | `frontend/` | The original web interface for analysts |

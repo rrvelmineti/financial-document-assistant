@@ -1,5 +1,29 @@
 # Changelog
 
+## 2026-12-09
+
+**Registry and Agent Card**
+- The Agent Card is re-pinned with verifier `quote-and-figure/4` and the periodic anchoring account (card sha256 `06b70f9a…`, `setAgentURI` `7d216318…`).
+
+**Audit**
+- The audit head is anchored on chain again after the re-pin (record #98, `2b6a2ea7…`; no new records in between).
+- Periodic anchoring is live: a dedicated account anchors the head every 30 minutes when it has moved, named at `/audit/anchoring`.
+- `/mcp` and `/a2a`, like `/ask`, do not settle while the audit log is down: the answer is withheld and the record is `settle_failed` with `audit_unavailable`.
+
+**Demo**
+- Live run of the six demo questions under `/4` through `/try`: five verified and charged, Apple free (records #99 to #104).
+
+**Buyer**
+- The MCP and A2A buyers (`mcp-ask`, `a2a-ask`) apply `TRUSTED_SELLERS`, like the demo and `/try`.
+
+**Gateway pages**
+- A landing page and shared navigation on the gateway's pages, a mobile layout for the dashboard, and readable audit record pages.
+
+**Docs**
+- New slide deck.
+
+<!-- up to: final -->
+
 ## 2026-12-08 (Concordium integration)
 
 **Identity**

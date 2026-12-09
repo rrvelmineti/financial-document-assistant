@@ -409,11 +409,13 @@ commit that file. Each anchor costs one RegisterData fee. `npm run audit:verify`
 Checkpoints: after any re-pin of the Agent Card, before recording the demo video, and after submission.
 
 The seller key also controls agent 1843's registry entry, so it is **not** set on the gateway. The gateway has a
-periodic anchoring job for production, off by default; it starts only with `AUDIT_ANCHOR_INTERVAL_MINUTES` > 0 and
+periodic anchoring job, off by default (on the live testnet gateway it is on: every 30 minutes, account
+`3NeXWVBaahqeE6GWk9YLFHFhNdFA4aJYzKUQ97XnswsYsA3Ncj`); it starts only with `AUDIT_ANCHOR_INTERVAL_MINUTES` > 0 and
 a dedicated `ANCHOR_ADDRESS` + `ANCHOR_PRIVATE_KEY`, and it refuses to start if `ANCHOR_ADDRESS` is the seller
 account. The same two variables, when set, make `npm run audit:anchor` sign with that account instead.
 
-**Turning on continuous anchoring (dedicated account).**
+**Turning on periodic anchoring (dedicated account).** Done on the live gateway on 9 December 2026 (card re-pinned
+with the anchoring account, `setAgentURI` `7d216318…`).
 1. In the Concordium Wallet, create a new testnet account (it comes from your verified identity, like the others) and
    fund it from the testnet faucet. Each anchor is one RegisterData fee, paid by this account (not sponsored).
 2. Export its key. On the gateway (Render), set `ANCHOR_ADDRESS`, `ANCHOR_PRIVATE_KEY` (secret) and

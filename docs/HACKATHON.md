@@ -2,7 +2,7 @@
 
 *Concordium Trusted Agents Hackathon submission. Testnet only.*
 
-**AI agents pay over x402 on Concordium only for financial answers that pass a quote-and-figure verifier.** Withheld and not-found answers cost nothing. Every answer writes a hash-chained audit record in the style of EU AI Act Article 12. The chain's head is anchored on Concordium at checkpoints (records #45, #66 and #86, [list of anchors](evidence/audit-anchors.json)), which makes the log tamper-evident to outsiders up to the newest anchor. The seller is registered in the Concordium Agent Registry (CIS-8004) with a Verified by Concordium badge. A buyer agent finds it there, checks the badge and pays.
+**AI agents pay over x402 on Concordium only for financial answers that pass a quote-and-figure verifier.** Withheld and not-found answers cost nothing. Every answer writes a hash-chained audit record in the style of EU AI Act Article 12. The chain's head is anchored on Concordium every 30 minutes when it has moved, by a dedicated anchoring account, and at checkpoints by the owner (records #45, #66, #86 and #98, [list of anchors](evidence/audit-anchors.json)), which makes the log tamper-evident to outsiders up to the newest anchor. The seller is registered in the Concordium Agent Registry (CIS-8004) with a Verified by Concordium badge. A buyer agent finds it there, checks the badge and pays.
 
 ## In three points
 
@@ -58,7 +58,7 @@ The verifier is the existing engine (`backend/app/answer.py`). On the evaluation
   - **settles** it: the facilitator co-signs as sponsor, submits, and waits for finalization; or
   - **skips** settlement through the x402 `onBeforeSettle` hook. The signed transaction is never submitted and expires unused.
 
-  The buyer gets the answer either way, and a `PAYMENT-RESPONSE` receipt that has a transaction hash only when it was charged.
+  A charged answer returns the answer, its citations and a `PAYMENT-RESPONSE` receipt with the transaction hash. A free outcome returns only the status, the reason and `citations_count`: no answer text and no quotes.
 - The rule is one function, `gateway/src/billing.ts`: billable means `status == "answered"` and no citation was rejected.
 
 **The same, as a paid MCP tool.** `POST /mcp` on the gateway serves the MCP tool `ask_verified` (Streamable HTTP,
@@ -82,8 +82,8 @@ stateless) through the x402 MCP transport (`@x402/mcp`), with the same Concordiu
 4. **Refuses to sign any payment whose `payTo` is not the on-chain `agentWallet`.**
 5. **Pays only the seller it meant.** The registry proves an agent is registered and badged, not that it is the
    seller you meant: anyone with a Concordium identity can register a look-alike with its own badge. So the buyer
-   pins a seller (`AGENT_TOKEN_ADDRESS`) or keeps an allowlist (`TRUSTED_SELLERS`). The public `/try` demo buyer is
-   always pinned to the gateway's own token.
+   pins a seller (`AGENT_TOKEN_ADDRESS`) or keeps an allowlist (`TRUSTED_SELLERS`, applied by every buyer: the
+   demo, `/try`, `mcp-ask` and `a2a-ask`). The public `/try` demo buyer is always pinned to the gateway's own token.
 
 **Zero-knowledge identity proofs, both ways.** The local checks run on every request; Concordium's hosted verifier is asked once per proof file and its acceptance reused for 10 minutes (`VERIFIER_CACHE_SECONDS`), so it is not on the path of every paid call. Every Concordium account comes from an identity verified by an identity provider; Concordium Web3 ID lets the account's owner prove facts about that identity without revealing it.
 - The seller publishes a proof at `/.well-known/concordium-proof.json`: the owner of the payTo account is 18 or over. It is bound to this gateway's origin and payTo (`sha256("concordium-x402-seller-proof:v1|<network>|<origin>|<payTo>")`, the binding proposed in x402 issue #4182). Before signing, the buyer has Concordium's hosted testnet verifier check it, and checks the binding, the identity provider, the facts and that the credential belongs to the payTo account. Missing or invalid: `seller_identity_not_verified`, nothing signed.
@@ -110,20 +110,20 @@ Our difference:
 - there is no charge when the check fails;
 - the seller is a Concordium-verified agent (registry entry, pinned card, badge);
 - both sides prove facts about their identity in zero knowledge, checked with Concordium's verifier;
-- every answer has a hash-chained audit record, and the chain head is anchored on Concordium at checkpoints
-  (`npm run audit:anchor`, checked by `npm run audit:verify`).
+- every answer has a hash-chained audit record, and the chain head is anchored on Concordium every 30 minutes by a
+  dedicated account and at checkpoints by the owner (`npm run audit:anchor`), all checked by `npm run audit:verify`.
 
 ## Concordium integration
 
 | Concordium piece | How we use it |
 |---|---|
 | Agent Registry, CIS-8004 `<12802,0>` | Seller minted with `register`. Card hash pinned with `setAgentURI`. `agentWallet` is the x402 `payTo`. Buyer discovers and resolves through the registry. |
-| Agent Card (ERC-8004 + A2A v1) | Built with the MCP `build_agent_card` and `build_agent_badge`. Served byte for byte from `/.well-known/agent-card.json`. Adds x402 and pay-on-verify extensions. |
+| Agent Card (ERC-8004 + A2A 0.3) | Built with the MCP `build_agent_card` and `build_agent_badge`. Served byte for byte from `/.well-known/agent-card.json`. Adds x402 and pay-on-verify extensions. |
 | Verified by Concordium badge | The card carries it. The buyer checks it locally (token, registry, wallet, hash) and through the hosted `check_badge`. |
 | Hosted Agent Registry MCP | All registry transactions are built with `build_*` tools and signed headlessly with `@concordium/web-sdk`. The buyer uses `search_agents`, `agent_by_token_address` and `check_badge`. |
 | x402, Concordium `exact` scheme | `@x402/express` paywall on the gateway. `@x402/fetch` plus the Concordium client scheme on the buyer. Our own facilitator built on `@x402/concordium/exact/facilitator`. |
 | Sponsored transactions (Protocol 10) | Every payment is a V1 sponsored transaction. The buyer needs no CCD for fees; the facilitator account sponsors them. The facilitator sponsors only payments to our seller, in CCD, under a cap, and only for callers with its token. |
-| Identity layer | ZK identity proofs: 18 or over (range proof) and, for the compliance case a finance seller has, `not-sanctioned`: nationality and country of residence both outside a sanctioned-country list (two Web3 ID non-membership proofs, `SANCTIONED_COUNTRIES`). Concordium Web3 ID proofs from the Concordium Wallet for Web (`@concordium/browser-wallet-api-helpers`, on our `/prove` page), verified by Concordium's hosted testnet verifier (`web3id-verifier.testnet.concordium.com/v0/verify`). The buyer checks the seller's proof before signing; the gateway checks the buyer's (x402 extension `concordium-buyer-proof`, issue #4182) before verify or settle. Range proofs only: 18 or over, optionally an ID document valid for 90 more days. |
+| Identity layer | ZK identity proofs: 18 or over (range proof) and, for the compliance case a finance seller has, `not-sanctioned` (built and tested; live proofs are adult-only): nationality and country of residence both outside a sanctioned-country list (two Web3 ID non-membership proofs, `SANCTIONED_COUNTRIES`). Concordium Web3 ID proofs from the Concordium Wallet for Web (`@concordium/browser-wallet-api-helpers`, on our `/prove` page), verified by Concordium's hosted testnet verifier (`web3id-verifier.testnet.concordium.com/v0/verify`). The buyer checks the seller's proof before signing; the gateway checks the buyer's (x402 extension `concordium-buyer-proof`, issue #4182) before verify or settle. Range proofs only: 18 or over, optionally an ID document valid for 90 more days. |
 
 ## EU AI Act Article 12 mapping
 
@@ -137,7 +137,7 @@ Article 12 requires automatic logging for high-risk AI systems. This system is p
 | (d) Natural persons involved in verification | The paying account (`payment.payer`), which is identity-backed, and `buyer_proof`: whether the payer's zero-knowledge proof (an adult behind the account, checked by Concordium's verifier) was verified, without storing who they are; human reviews stay in the engine's review queue (`/api/review-queue`) |
 | Traceability | Model, `verifier_version`, engine release (git commit), engine `question_id`, verdict, billing decision and reason, settlement status and transaction hash |
 
-These fields are in each record's private part. The public part commits to it, so the chain can be verified by anyone, and the full record is shown to the payer, the operator, or anyone for the demo buyer's records. Integrity comes from the append-only table and the hash chain. The operator controls both, so on its own the chain could still be rewritten together with its head. The head is therefore anchored on chain in a Concordium RegisterData transaction ([list of anchors](evidence/audit-anchors.json)); `npm run audit:verify` reads each anchor back from chain and fails if the record it names no longer hashes to the anchored head. Anchors are made at checkpoints by the owner, signing with the seller key on their own machine (that key also controls the registry entry, so it is not put on the public gateway); production uses a dedicated anchoring key or operator, with the gateway's periodic anchoring job, which is in the code but off. Records after the newest anchor are covered by the hash chain only until the next one. For retention of at least 6 months (Art. 19), see the go-live plan.
+These fields are in each record's private part. The public part commits to it, so the chain can be verified by anyone, and the full record is shown to the payer, the operator, or anyone for the demo buyer's records. Integrity comes from the append-only table and the hash chain. The operator controls both, so on its own the chain could still be rewritten together with its head. The head is therefore anchored on chain in a Concordium RegisterData transaction ([list of anchors](evidence/audit-anchors.json)); `npm run audit:verify` reads each anchor back from chain and fails if the record it names no longer hashes to the anchored head. The gateway's periodic anchoring job anchors the head every 30 minutes when it has moved, from a dedicated account (`3NeXWVBaahqeE6GWk9YLFHFhNdFA4aJYzKUQ97XnswsYsA3Ncj`, pinned in the Agent Card and named at `/audit/anchoring`). The owner also anchors checkpoints with the seller key (that key also controls the registry entry, so it is not put on the public gateway). `npm run audit:verify` checks the listed anchors and finds the periodic job's anchors on chain. Records after the newest anchor are covered by the hash chain only until the next one; production moves the anchoring key to a KMS or an operator. For retention of at least 6 months (Art. 19), see the go-live plan.
 
 ## Evidence
 
@@ -145,6 +145,7 @@ These fields are in each record's private part. The public part commits to it, s
 - Paid MCP tool, source links and the re-pinned card with `badge_valid: true` (6 December 2026): `docs/evidence/mcp-2026-12-06.md`
 - A full `npm run demo` during the submission review, plus a withheld answer from the audit log (7 December 2026): `docs/evidence/judge-demo-2026-12-07.md`
 - Demo questions that are stable under strict mode: `docs/DEMO-QUESTIONS.md`
+- A live run of the six `/try` questions under verifier `quote-and-figure/4` (9 December 2026): five verified and charged, Apple free, audit records #99 to #104: `docs/DEMO-QUESTIONS.md`
 
 ## Links
 
@@ -158,15 +159,16 @@ All on Concordium testnet. The [README](../README.md#live-links-testnet) has the
 - **Badge check:** https://agent-registry-mcp.concordium.com/v1/check-badge/JyP9UrFVDuoLXrDcfXPYK?network=testnet
 - **CCDExplorer transactions:**
   - `register` (agent 1843): [2b9c8635…](https://ccdexplorer.io/testnet/transaction/2b9c8635d58dd031569cf5ccd93bd5e06e68af4cc9c9c404a3fef740da639d90)
-  - `setAgentURI`, current card (A2A endpoint, CIS-8 link): [242f4880…](https://ccdexplorer.io/testnet/transaction/242f4880d777beae0a7b81076d207c5f2b75e3d26f1de5d5cfaa4931c10c5546)
+  - `setAgentURI`, current card (verifier `quote-and-figure/4`, periodic anchoring account): [7d216318…](https://ccdexplorer.io/testnet/transaction/7d2163184f88744d0a62f40b9c8f361851e597dfe95a9dcda364f1c5aa6a808e); the previous pin (A2A endpoint, CIS-8 link): [242f4880…](https://ccdexplorer.io/testnet/transaction/242f4880d777beae0a7b81076d207c5f2b75e3d26f1de5d5cfaa4931c10c5546)
   - Tested but not part of the pitch: a CIS-8 link of a demonstration EVM key (generated for this link, then discarded, so it proves the mechanism, not a real cross-chain identity): `registerExternalKey` [436cacdf…](https://ccdexplorer.io/testnet/transaction/436cacdfc200a7327f812f992a2b8cd6fefb2e14ee384411cd9475df115b0afe), `setExternalReference` [d902cde6…](https://ccdexplorer.io/testnet/transaction/d902cde6f888b737c34ba52c80ae1f332ec8b7135b71fb5015485dbab426784b)
   - a settled payment over A2A: [aee09706…](https://ccdexplorer.io/testnet/transaction/aee097066b011a0119310f48370fda4de28a7577a45318fc7994f6a3e0de3c08) ([evidence](evidence/a2a-cis8-2026-12-07.md))
-  - a settled payment for a verified answer: [368ef91d…](https://ccdexplorer.io/testnet/transaction/368ef91d02acf63ca971a795de3687df1170e46dc6f61abe946f3e1f66e88c90)
+  - a settled payment for a verified answer under verifier `/4`: [08a0af4e…](https://ccdexplorer.io/testnet/transaction/08a0af4eba0dd34b3d5a6e437de1437f76a15baac7c0845c73105fa7bf0c4343)
+    (from the [9 December run](DEMO-QUESTIONS.md)); an earlier one: [368ef91d…](https://ccdexplorer.io/testnet/transaction/368ef91d02acf63ca971a795de3687df1170e46dc6f61abe946f3e1f66e88c90)
     (from the [7 December run](evidence/judge-demo-2026-12-07.md))
 - **Audit head:** https://verifiedanswers-gateway.onrender.com/audit/head
+- **Audit anchoring** (the accounts that anchor the head): https://verifiedanswers-gateway.onrender.com/audit/anchoring
 - **Try it (no terminal):** [https://verifiedanswers-gateway.onrender.com/try](https://verifiedanswers-gateway.onrender.com/try): pick a question and watch a server-side demo buyer (the same code as `npm run demo`) find agent 1843, check the card hash and badge, pay over x402 through the public `/ask`, and come back charged with a CCDExplorer link or free
 - **Dashboard:** [https://verifiedanswers-gateway.onrender.com/dashboard](https://verifiedanswers-gateway.onrender.com/dashboard): a plain page with the agent (id, live badge status, CCDExplorer links), the price, and the latest 20 audit records (time, question, verdict, charged or free, verifier version, audit hash, settlement on CCDExplorer)
-- **Demo video (3 minutes or less):** not recorded yet.
 
 ## Demo script (about 3 minutes)
 
@@ -181,7 +183,7 @@ All on Concordium testnet. The [README](../README.md#live-links-testnet) has the
      so the answer is withheld and free, and the response carries no quote and no figure.
    - The questions and their three-run stability check are in `docs/DEMO-QUESTIONS.md`.
    - Optional, `npm run mcp-ask -- --demo`: the same purchase as an MCP client (tool `ask_verified`), one charged and one free.
-   - Optional, `npm run demo -- --negative`: a fake seller that is not in the registry and an impostor on the registered endpoint with the wrong `payTo`. Both are refused before signing, 0 signatures, balance unchanged.
+   - Optional, `npm run demo -- --negative`: three fake sellers (one not in the registry, an impostor that asks to be paid to another account, and one at the right `payTo` with no identity proof) are refused before signing, 0 signatures, balance unchanged. Then the buyer pays the real gateway without its own proof, and the gateway refuses with `buyer_proof_required`.
    - Optional, `npm run demo -- --fault` (labelled fault-injection demo, needs `DEMO_FAULT_INJECTION=1` on the gateway and the engine): the engine alters one figure in the model's answer before the verifier runs. The verifier withholds it: `unverified`, free, transfer never submitted, audit record flagged `fault_injection: true`.
 4. **2:10–2:40, accountability.** Open `/dashboard` (the latest records, charged or free, with CCDExplorer links), then one `/audit/<id>` record and run `npm run audit:verify` (chain intact). Mention the append-only trigger.
 5. **2:40–3:00, path to mainnet** (below).
@@ -203,7 +205,7 @@ All on Concordium testnet. The [README](../README.md#live-links-testnet) has the
   - Run a second facilitator for redundancy.
 - **Audit.**
   - Keep records for at least 6 months (Art. 19) with daily off-site backups.
-  - Anchor the chain head on chain on a schedule. Today the owner anchors it at checkpoints with a Concordium `RegisterData` transaction (`npm run audit:anchor`, listed in `docs/evidence/audit-anchors.json`), so anyone can prove the log was not rewritten. In production a dedicated anchoring account runs it periodically (`AUDIT_ANCHOR_INTERVAL_MINUTES`).
+  - Anchor the chain head on chain on a schedule. On testnet this runs today: a dedicated anchoring account anchors the head every 30 minutes when it has moved (`AUDIT_ANCHOR_INTERVAL_MINUTES=30`), and the owner adds checkpoints with a Concordium `RegisterData` transaction (`npm run audit:anchor`, listed in `docs/evidence/audit-anchors.json`), so anyone can prove the log was not rewritten. In production the anchoring key moves to a KMS-backed signer or an operator.
   - Add a per-buyer export.
 - **Business.** Per-answer pricing for agent builders in finance (analyst copilots, compliance bots) who need figures they can cite. The pay-on-verify guarantee is the selling point. The corpus grows by upload; each customer corpus would get its own registered agent and card.
 
@@ -216,12 +218,13 @@ All on Concordium testnet. The [README](../README.md#live-links-testnet) has the
 - The registry proves that a seller is registered and badged, not that it is the seller you meant. Anyone with a
   Concordium identity can register a look-alike. Buyers pin a seller (`AGENT_TOKEN_ADDRESS`) or keep an allowlist
   (`TRUSTED_SELLERS`); `/try` is pinned to the gateway's own token.
-- The answer is delivered before its audit record is written. Each write is retried three times, a write that
-  still fails is counted on `/health` (`audit_write_failures`), and a verified HTTP answer is not settled when the
-  audit store does not answer. A lost write of a free answer is possible, and visible.
+- Each audit write is retried three times, and a write that still fails is counted on `/health`
+  (`audit_write_failures`). When the audit log does not answer before settlement, no route (`/ask`, `/mcp`, `/a2a`)
+  settles: the answer is withheld and the record is `settle_failed` with error `audit_unavailable`. A lost write of
+  a free answer is possible, and visible.
 - The question is embedded and answered before the billing decision, so a free answer still costs us a Gemini call. Payment verification up front (signature and balance) limits abuse to funded, identified accounts.
 - The answer is generated before payment settles. If settlement fails, the gateway withholds the answer (x402 discards the buffered response) and records `settle_failed`.
 - "Never submitted" is a promise by the seller. Until the signed transfer expires (`MAX_TIMEOUT_SECONDS`, 120 s by default), the gateway holds a valid signature it could still settle. The buyer can confirm afterwards that it did not: its nonce and balance are unchanged (see the evidence files).
 - Audit records are private by default, but a charged answer's settlement transaction on CCDExplorer still shows the payer's account, as every on-chain transfer does.
 - A settled payment costs the sponsor about 6.84 CCD in fees, far above the 0.05 CCD testnet demo price. See unit economics in [PATH-TO-PRODUCTION.md](PATH-TO-PRODUCTION.md).
-- Testnet only. CCD price, no stablecoin.
+- Testnet only, priced in CCD. Stablecoin (PLT) pricing: code ready and tested, not yet run live.

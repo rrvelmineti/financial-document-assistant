@@ -9,11 +9,11 @@
  * The registered data is one CBOR text string (CCDScan and CCDExplorer show it as text) holding canonical JSON:
  *   {"app":"verifiedanswers-audit","gateway":"https://…","head":"<record_hash>","seq":<n>,"v":1}
  *
- * Who signs. Today the owner anchors at checkpoints with `npm run audit:anchor` from their own machine, signing
- * with the seller account (SELLER_PRIVATE_KEY or SELLER_WALLET_FILE). That key also controls agent 1843's registry
- * entry, so it never goes on the internet-facing gateway. The gateway has a periodic job for production
- * (AUDIT_ANCHOR_INTERVAL_MINUTES), off by default; it only runs with a dedicated anchoring account
- * (ANCHOR_ADDRESS + ANCHOR_PRIVATE_KEY) and refuses the seller account. See docs/TESTNET-SETUP.md, section 5.
+ * Who signs. The gateway's periodic job (AUDIT_ANCHOR_INTERVAL_MINUTES; off when unset, on for the live gateway)
+ * signs with a dedicated anchoring account (ANCHOR_ADDRESS + ANCHOR_PRIVATE_KEY) and refuses the seller account.
+ * The owner also anchors checkpoints with `npm run audit:anchor` from their own machine, signing with the seller
+ * account (SELLER_PRIVATE_KEY or SELLER_WALLET_FILE). That key also controls agent 1843's registry entry, so it
+ * never goes on the internet-facing gateway. See docs/TESTNET-SETUP.md, section 5.
  */
 import {
   AccountAddress,

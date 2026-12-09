@@ -1,6 +1,6 @@
 # Architecture (current state)
 
-This describes the repository as it is at commit `b3b1091` (the merge of PR 1), not as intended. Where
+This describes the code as of the hackathon submission (9 December 2026), not as intended. Where
 the README or other docs disagree with the code, this file follows the code and says so. Section 9
 lists everything that looks broken or untested.
 
@@ -11,6 +11,8 @@ passages, embeds them and indexes them in FAISS. A question retrieves the top pa
 from them only, returning JSON with exact quotes. Code then checks every quote and every figure
 against the retrieved text before the answer is shown. Answers that fail the check are withheld, and
 "not found" is reported honestly. Every question and outcome is logged for a human review queue and a usage report.
+The Node services built on it for the hackathon (gateway, facilitator, buyer) are in sections 10 to 13; payment and
+audit are in section 13.
 
 ```
 backend/app/        FastAPI app: config, document reading, embeddings, Gemini client, store, answer + verifier
@@ -19,6 +21,9 @@ frontend/src/       React 19 + TypeScript single-page app (Vite), served by Fast
 evaluation/         25-question evaluation, go-live gate, committed results
 documents/          the three public U.S. government reports used for evaluation (410 pages)
 docs/               problem statement, user stories, risk note, UAT, implementation playbook, this file
+gateway/            x402 seller (Node): paid /ask, /mcp and /a2a, audit chain and anchoring, Agent Card, dashboard, /try, /prove
+facilitator/        x402 facilitator (Node): verifies and settles Concordium payments, sponsors the fees
+buyer/              buyer agent (Node): registry discovery, card and badge checks, identity proofs, pays only for verified answers
 .github/workflows/  CI (backend on PostgreSQL and Windows, offline eval, frontend test + build)
 ```
 
@@ -102,8 +107,8 @@ lowercases. This tolerates PDF extraction artefacts like "de creased" and "b ill
 
 There are two rule sets, chosen with `VERIFY_MODE`:
 
-- **`strict`** is the default, and the rule set paid answers are judged by. Its verifier version is `quote-and-figure/3`
-  (`/2` was the same without the date rule in 7 below).
+- **`strict`** is the default, and the rule set paid answers are judged by. Its verifier version is `quote-and-figure/4`
+  (`/3` was the same without the figure-meaning rule in 8 below; `/2` also lacked the date rule in 7).
 - **`lenient`** is the earlier behaviour (`quote-and-figure/1`). Every API response names the version that judged it.
 
 Applied in order:
@@ -138,12 +143,20 @@ Applied in order:
    - **Lenient:** every number of two or more digits must appear in the whole text of the cited passages or in the question.
    - Otherwise the result is `unverified`, and the reason lists the figures. Calculated, rounded or converted
      figures are withheld by design.
-8. Otherwise the result is `answered`, with the trimmed answer and the valid citations (each carries chunk id,
+8. **Strict only, figure meaning** (`/4`, `figure_context_problems`): each figure must keep its quote's meaning.
+   - scale: "million" is not "billion" (word, abbreviation, or the page's "in thousands" header);
+   - sign: "(1,833)" or a minus is negative;
+   - direction: what the line is (a deficit or a net cost is not a surplus) and how it moved (a decrease is not
+     an increase);
+   - line item: the quote's words next to the figure must be named in the answer (word overlap within a few
+     words of the figure).
+   Otherwise the result is `unverified`, and the reason names the figure and the problem.
+9. Otherwise the result is `answered`, with the trimmed answer and the valid citations (each carries chunk id,
    document, page, quote, full passage and context).
 
 The prompt also tells the model to copy numbers exactly, not to calculate, to use the context note for units
 and years but quote only the passage text, and to keep answers to 1–3 sentences. Those instructions are
-requests to the model. Only rules 1–8 are enforced.
+requests to the model. Only rules 1–9 are enforced.
 
 ## 6. HTTP endpoints (`backend/app/main.py`)
 
@@ -247,7 +260,7 @@ Gemini-embedding retrieval has never been measured.
 
 Items marked **confirmed** were reproduced on this branch with a scratch copy of the repo. The others come from reading the code.
 
-**Fixed after this was written (Prompt 3.0):**
+**Fixed after this was written:**
 
 - **Item 1:** at start-up, `Store.reembed_stale` re-embeds documents stored under another embedder from their
   saved passage text. A failure is logged and retried at the next start. `/api/health` reports `documents_not_indexed`.
@@ -283,7 +296,7 @@ Items marked **confirmed** were reproduced on this branch with a scratch copy of
 - **Item 7 (2026-12-08):** the `document_ids` filter runs inside FAISS (an `IDSelectorBatch` of the selected
   documents' chunk ids), so a selected document's passages are found however low they rank (reproduced: 0 of 3
   before). `document_ids: []` now selects no documents: `not_found` with "No documents were selected." and no Gemini
-  call. I chose that over a 422 because the API already treats `null` as "all" and a list as "only these", the web
+  call. We chose that over a 422 because the API already treats `null` as "all" and a list as "only these", the web
   page never sends `[]` (it disables asking when every document is unticked), and the gateway passes `[]` through,
   where a free `not_found` is better than an error. A filter that finds nothing says so.
 - **Item 8 (2026-12-08):** `error` is in `NEEDS_REVIEW`, so errors reach the review queue, and `/api/usage` reports
@@ -482,3 +495,28 @@ buyer                                gateway                               verif
 - Dashboard: "Cross-chain link" row, read live (`agent_of` + `owner_of_key`), address derived from the on-chain key.
 - Buyer: `src/evm-link.ts` checks the card's block against `agent_of` and `owner_of_key` (Active, owned by the agent's
   owner) and derives the address itself; a link the card claims and the chain does not confirm is refused.
+
+## 13. Payment and audit (gateway, facilitator)
+
+- **Payment.** x402 with Concordium's `exact` scheme. The gateway answers `402 Payment Required` (0.05 CCD to the
+  on-chain `agentWallet`); the buyer signs a V1 sponsored transfer. The buyer-proof hook runs first (section 10),
+  then the facilitator (`facilitator/src/app.ts`) verifies signature, amount, recipient, nonce and balance, all
+  before the engine runs.
+- **Settle only if billable.** `isBillable` (`gateway/src/billing.ts`): `status == "answered"` and no rejected
+  citation. The `onBeforeSettle` hook (`gateway/src/app.ts`) skips settlement for anything else, so the signed
+  transfer is never submitted and expires unused. A billable answer is settled: the facilitator co-signs as sponsor
+  (only payments to our seller, in CCD, under a cap) and submits. Free outcomes return only status, reason and
+  `citations_count`.
+- **No settlement without the audit log.** Before settling, the gateway checks that the audit store answers. If it
+  does not, nothing is settled, the answer is withheld, and the record is `settle_failed` with `audit_unavailable`.
+- **Audit chain** (`gateway/src/audit.ts`). One record per paid-route request in an append-only Postgres table
+  (UPDATE, DELETE and TRUNCATE rejected), hash-chained (`record_hash = sha256(prev_hash + record_json)`). The hashed
+  public part commits to a salted private part (`private_commitment = sha256(private_json)`).
+- **Anchoring** (`gateway/src/anchor.ts`). The head is published in a Concordium RegisterData transaction: by the
+  owner at checkpoints (`npm run audit:anchor`, seller key, listed in `docs/evidence/audit-anchors.json`) and by the
+  gateway's periodic job every 30 minutes when the head has moved, from a dedicated account named at
+  `/audit/anchoring` and pinned in the Agent Card. `npm run audit:verify` replays the chain and checks both kinds of
+  anchor on chain.
+- **Same rules on every route.** `/ask` (HTTP), `/mcp` (`gateway/src/mcp.ts`) and `/a2a` (section 11) share the
+  price, scheme, buyer-proof check, billing rule, audit-before-settle check and audit chain; each record names its
+  `transport`.

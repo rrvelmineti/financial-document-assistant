@@ -1,8 +1,8 @@
 # Demo questions (strict mode)
 
-Five questions that give the same result every time under the strict verifier (`quote-and-figure/3`, the default
-`VERIFY_MODE=strict`). Four are verified and charged, and one is not in the documents and free. `npm run demo`
-asks them in this order.
+Five questions that gave the same result in every run under the strict verifier (`quote-and-figure/4`, the default
+`VERIFY_MODE=strict`; checked three times each under `/3` and `/2`, once under `/4`). Four are verified and charged,
+and one is not in the documents and free. `npm run demo` asks them in this order.
 
 | # | Question | Expected verdict | Charged | Source |
 | --- | --- | --- | --- | --- |
@@ -24,7 +24,26 @@ rule (see [below](#deposit-insurance-fund-net-income-2024-verified-since-quote-a
 | --- | --- | --- | --- | --- |
 | 6 | What was the Deposit Insurance Fund's net income for 2024? | `answered` | 0.05 CCD | FDIC 2024 financial section, p.3 |
 
-## How they were checked
+## 9 December 2026, verifier quote-and-figure/4
+
+After the Agent Card was re-pinned with verifier `quote-and-figure/4`, the six questions were asked once each on the
+live gateway through [`/try`](https://verifiedanswers-gateway.onrender.com/try): the demo buyer, with its identity
+proof attached, paying over x402 through the public `POST /ask`. Every result was as expected: five verified and
+charged 0.05 CCD, and the Apple question not found and free. The free answer returned only its status, reason and
+`citations_count`. Rows are in the order asked.
+
+| Question | Audit | Verdict | Charged | Settlement |
+| --- | --- | --- | --- | --- |
+| 1. Budget deficit FY2025 | [#99](https://verifiedanswers-gateway.onrender.com/audit/b6fbe7c5-3f82-47b1-b06e-c457aef9d998) | `answered` | 0.05 CCD | [`08a0af4e…bf0c4343`](https://ccdexplorer.io/testnet/transaction/08a0af4eba0dd34b3d5a6e437de1437f76a15baac7c0845c73105fa7bf0c4343) |
+| 2. Gross costs FY2025 | [#100](https://verifiedanswers-gateway.onrender.com/audit/b09e17ad-19e6-4636-9000-fdb8e7f177d6) | `answered` | 0.05 CCD | [`07a21a63…ac918ade`](https://ccdexplorer.io/testnet/transaction/07a21a63dd83ac94072d210a7d81d4256aa111f806f2929b318b653bac918ade) |
+| 3. Debt-to-GDP FY2025 | [#101](https://verifiedanswers-gateway.onrender.com/audit/ca8d23b8-6f09-46f4-aa13-cb96a0a70053) | `answered` | 0.05 CCD | [`7ae246e1…1518c895`](https://ccdexplorer.io/testnet/transaction/7ae246e1e2f5c0a97005812b4eb1da766bbdf3b9006e9792222d4cf21518c895) |
+| 5. Apple revenue | [#102](https://verifiedanswers-gateway.onrender.com/audit/efa48db2-fec1-4958-b7ad-db96d3b6500c) | `not_found` | free | none (`not_charged`), the signed transfer was never submitted |
+| 6. Deposit Insurance Fund net income 2024 | [#103](https://verifiedanswers-gateway.onrender.com/audit/2e6ba35f-ccd3-46c3-bf89-2a18b1eb2641) | `answered` | 0.05 CCD | [`fef21350…b4037ca5`](https://ccdexplorer.io/testnet/transaction/fef21350e8ae40c9dd2482f418664fddfca8db3680a1d537ec510532b4037ca5) |
+| 4. Consolidation entities | [#104](https://verifiedanswers-gateway.onrender.com/audit/bf2a49cb-c76b-48f4-b436-330572ce5937) | `answered` | 0.05 CCD | [`8fb931d1…f790e820`](https://ccdexplorer.io/testnet/transaction/8fb931d19734780dc5eaefd455d9a027660240b6ab6893f58784d160f790e820) |
+
+The sections below are earlier runs, under `quote-and-figure/3` and `/2`.
+
+## How they were checked (earlier run, 7 December 2026, `quote-and-figure/3`)
 
 On 7 December 2026, after verifier `quote-and-figure/3` was deployed (engine release
 `876b4fa2045ec7010c270aa800bff97222060f22`), `npm run demo` ran three times against the live gateway, through the
@@ -135,6 +154,9 @@ columns and the question.
 | 1 | [#62](https://verifiedanswers-gateway.onrender.com/audit/fc4eee38-58c0-40fd-86a9-b3d5656a63bf) | `answered` | [`210b4025…56a4960e`](https://ccdexplorer.io/testnet/transaction/210b40256fd1851eab1e3bc506df1486479588be8534f0058526248a56a4960e) |
 | 2 | [#63](https://verifiedanswers-gateway.onrender.com/audit/3a027aef-d761-4d6a-9d69-35fb721d8b90) | `answered` | [`52879b37…e726bd69`](https://ccdexplorer.io/testnet/transaction/52879b37f33a7c47bbf1533e5ce4e5fc2741f020ea07ce6b420d8c18e726bd69) |
 | 3 | [#64](https://verifiedanswers-gateway.onrender.com/audit/5ea44016-ae8d-4b5a-a65f-30a9df761b45) | `answered` | [`773b986c…3b3777a0`](https://ccdexplorer.io/testnet/transaction/773b986c66bd723f7452c87da217f4d99dc8043b49e1ca3b52849f6e3b3777a0) |
+
+Under `quote-and-figure/4` it was verified and charged again on 9 December
+([audit #103](https://verifiedanswers-gateway.onrender.com/audit/2e6ba35f-ccd3-46c3-bf89-2a18b1eb2641), see above).
 
 It stays out of the five demo questions so the demo list (and `buyer/src/questions.ts`) does not change before
 recording. It is the sixth button on `/try`, to show the date rule.

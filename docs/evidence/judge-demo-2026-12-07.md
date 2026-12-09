@@ -1,5 +1,7 @@
 # Testnet run: `npm run demo`, 7 December 2026
 
+*Historical run under verifier quote-and-figure/2 (current: /4); free answers then still returned their text.*
+
 One run of the buyer demo against the live gateway on Concordium testnet (`ccd:4221332d34e1694168c2a0c0b3fd0f27`),
 made during a review of the submission. Strict verifier `quote-and-figure/2`. No private keys appear in this file.
 
